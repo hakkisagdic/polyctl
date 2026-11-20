@@ -860,7 +860,7 @@ Not built yet: `.polyctl/backlog.md` holding lanes.
 
 def test_the_reading_sees_tools_paths_trees_shown_files_settings_and_markers(tmp_path):
     for name, text in (("src/polyctl/paths.py", CODE), ("docs/sample.md", SAMPLE), ("README.md", ""), ("README.tr.md", ""),
-                       ("SECURITY.md", ""), ("src/polyctl/skill/SKILL.md", ""),
+                       ("SECURITY.md", ""), ("CONTRIBUTING.md", ""), ("src/polyctl/skill/SKILL.md", ""),
                        ("docs/lessons.md", "`polyctl_mail_send` in `.polyctl/roles.yml`\n")):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text, encoding="utf-8")

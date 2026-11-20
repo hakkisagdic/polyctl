@@ -66,8 +66,10 @@ Marker = collections.namedtuple("Marker", "line reason covers")
 
 
 def _documents(root):
-    # SECURITY.md sits at the root and is read like the READMEs: a reporter follows the commands it shows.
+    # SECURITY.md and CONTRIBUTING.md sit at the root and are read like the READMEs: a reporter follows
+    # the commands SECURITY.md shows, and a contributor follows the gate CONTRIBUTING.md names.
     paths = sorted((root / "docs").glob("*.md")) + [root / "README.md", root / "README.tr.md", root / "SECURITY.md",
+                                                  root / "CONTRIBUTING.md",
                                                   root / "src" / "polyctl" / "skill" / "SKILL.md"]
     named = [(path.relative_to(root).as_posix(), path) for path in paths]
     return [(name, path) for name, path in named
@@ -399,6 +401,7 @@ def test_the_reading_sees_shell_syntax_synopses_placeholders_markers_and_history
     for name, text in (("docs/sample.md", SAMPLE), ("docs/lessons.md", "`polyctl brief`\n"),
                        ("README.md", "`polyctl status`\n"), ("README.tr.md", "`polyctl board`\n"),
                        ("SECURITY.md", "`polyctl --version`, then `polyctl advisories`\n"),
+                       ("CONTRIBUTING.md", ""),
                        ("src/polyctl/skill/SKILL.md", "`polyctl brief --x`\n")):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text, encoding="utf-8")
