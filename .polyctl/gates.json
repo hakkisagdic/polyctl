@@ -1,0 +1,31 @@
+{
+  "gates": {
+    "install": {
+      "run": "python -m pip install -e \".[dev]\"",
+      "expect": "exit_zero",
+      "timeout": 900
+    },
+    "pytest-targeted": {
+      "run": "\"$HOME/Projects/polyctl/.venv/bin/python\" -m pytest -q -p no:cacheprovider -n 4 --dist loadfile",
+      "expect": "exit_zero",
+      "timeout": 2400,
+      "serialise": true
+    },
+    "pytest-full": {
+      "run": "python -m pytest -q -rs",
+      "expect": "exit_zero",
+      "timeout": 2400,
+      "serialise": true
+    }
+  },
+  "profiles": {
+    "quick": [
+      "pytest-targeted"
+    ],
+    "full": [
+      "install",
+      "pytest-full"
+    ]
+  },
+  "default_profile": "quick"
+}
