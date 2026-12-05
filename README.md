@@ -96,6 +96,7 @@ the pre-commit hook refuses every other commit; push is never granted
   runs as a read-only agent polyctl writes for it.
 
 - **Sizes the process to the work.** Slice types choose gate weight: bugfix, poc, feature (default), or enterprise; lite/full still decides enforcement ([slices](docs/slices.md)).
+- **Manages the project registry.** `polyctl -g projects list --json` reads `~/.polyctl/projects.json` without touching existing rows, while `add`, `state`, `tier`, `manage`, `unmanage`, `adopt`, and `forget` update projects (such as `acme-api`) atomically and record each change in `~/.polyctl/events.jsonl`.
 
 Every command is in [docs/commands.md](docs/commands.md).
 
