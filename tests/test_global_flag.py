@@ -73,6 +73,7 @@ GOLDEN_COMMANDS = (
     "prune",
     "push",
     "recall",
+    "records",
     "remove",
     "restore",
     "review",
@@ -105,6 +106,8 @@ GOLDEN_COMMANDS = (
 
 CONFIG_COMMANDS = frozenset({"config"})
 NOOP_COMMANDS = frozenset({"events", "fleet", "room", "recall", "digest"})
+# `-g projects` is the machine project registry (20261129-polyctl-global-registry).
+REGISTRY_COMMANDS = frozenset({"projects"})
 REFUSED_COMMANDS = frozenset({
     "a2a",
     "a2a-mcp",
@@ -159,12 +162,12 @@ REFUSED_COMMANDS = frozenset({
     "pings",
     "policy",
     "pr",
-    "projects",
     "proposals",
     "propose",
     "prove",
     "prune",
     "push",
+    "records",
     "remove",
     "restore",
     "review",
@@ -205,6 +208,7 @@ def test_command_list_and_top_level_global_option_parsing():
     assert tuple(sorted(commands)) == GOLDEN_COMMANDS
     assert cli.GLOBAL_CONFIG_COMMANDS == CONFIG_COMMANDS
     assert cli.GLOBAL_NOOP_COMMANDS == NOOP_COMMANDS
+    assert cli.GLOBAL_REGISTRY_COMMANDS == REGISTRY_COMMANDS
 
     parser = cli.build_parser()
     assert parser.parse_args(["status"]).global_mode is False
@@ -221,11 +225,12 @@ def test_every_parser_subcommand_is_classified_for_global_flag():
     assert CONFIG_COMMANDS.isdisjoint(NOOP_COMMANDS)
     assert CONFIG_COMMANDS.isdisjoint(REFUSED_COMMANDS)
     assert NOOP_COMMANDS.isdisjoint(REFUSED_COMMANDS)
-    assert (CONFIG_COMMANDS | NOOP_COMMANDS | REFUSED_COMMANDS) == all_commands
+    assert REGISTRY_COMMANDS.isdisjoint(CONFIG_COMMANDS | NOOP_COMMANDS | REFUSED_COMMANDS)
+    assert (CONFIG_COMMANDS | NOOP_COMMANDS | REGISTRY_COMMANDS | REFUSED_COMMANDS) == all_commands
 
     for cmd in sorted(all_commands):
         msg = cli._global_flag_refusal("polyctl", SimpleNamespace(global_mode=True, cmd=cmd))
-        if cmd in CONFIG_COMMANDS | NOOP_COMMANDS:
+        if cmd in CONFIG_COMMANDS | NOOP_COMMANDS | REGISTRY_COMMANDS:
             assert msg is None, cmd
         else:
             assert msg is not None and len(msg.splitlines()) == 1, cmd
@@ -382,3 +387,24 @@ def test_global_noop_commands_behave_identically_with_global_flag(project, monke
         assert code == baseline_code
         assert out.out == baseline_out.out
         assert out.err == baseline_out.err == ""
+
+
+def test_global_projects_refuses_root_while_noop_commands_keep_it(project, capsys):
+    # Integration of the flag and registry items: -C stays valid with -g on no-op views,
+    # but the registry needs no project, so `-g projects` with -C is an error.
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["-C", project["root"], "-g", "projects", "list"])
+    assert exc.value.code == 2
+    assert "-C/--root" in capsys.readouterr().err
+    assert cli.main(["-C", project["root"], "-g", "events"]) == cli.main(["-C", project["root"], "events"])
+
+
+@pytest.mark.parametrize("argv, cmd", [
+    (["-g", "projects", "list"], "projects"),
+    (["-C", "acme-api", "-g", "projects"], "projects"),
+    (["--root", "acme-api", "--global", "events"], "events"),
+    (["-g", "--", "projects"], "projects"),
+    (["-g"], None),
+])
+def test_first_command_skips_top_level_options(argv, cmd):
+    assert cli._first_command(argv) == cmd
