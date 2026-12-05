@@ -350,16 +350,16 @@ def test_status_append_only_keeps_removed_view_store_row_while_skipping_non_regu
     # Remove the view file; append-only store still holds the unhandled message.
     os.unlink(box / stored_name)
 
-    outside = tmp_path / "outside-ao.md"
+    outside = tmp_path / "outside-x.md"
     outside.write_text("# Link\n\nOutside.\n", encoding="utf-8")
-    link_name, _ = _addressed(project, "20261125-0941", "link-ao", "Link.")
+    link_name, _ = _addressed(project, "20261125-0941", "link-x", "Link.")
     (box / link_name).symlink_to(outside)
 
-    dir_name, _ = _addressed(project, "20261125-0942", "dir-ao", "Dir.")
+    dir_name, _ = _addressed(project, "20261125-0942", "dir-x", "Dir.")
     (box / dir_name).mkdir()
 
     if hasattr(os, "mkfifo"):
-        fifo_name, _ = _addressed(project, "20261125-0943", "fifo-ao", "FIFO.")
+        fifo_name, _ = _addressed(project, "20261125-0943", "fifo-x", "FIFO.")
         os.mkfifo(box / fifo_name)
 
     status = mcp.call("polyctl_status", {}, cfg, False, "implementer")

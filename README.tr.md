@@ -122,8 +122,6 @@ yazabilir ve Python, orada bıraktığı bir `.pth` dosyasını polyctl başlama
 dosyanın adını verir, `polyctl doctor` da ağacın içindeki bir kurulumu söyler
 ([safety](docs/safety.md#what-python-runs-as-it-starts-from-inside-the-tree)).
 
-0.7.0'a kadar polyctl'in adı ao'ydu (PyPI'da ao-orchestrator, GitHub'ın artık yönlendirdiği github.com/hakkisagdic/agent-orchestrator adresinde); eski addan hiçbir şey - ne komut, ne değişken, ne klasör ne de biçim - artık okunmaz ve eski bir ao'nun kurduğu proje `polyctl init` ile baştan başlar.
-
 > **Nereden çıktı.** Haftalarca tam olarak bu döngüyle geliştirilen 30 epic'lik
 > dayanıklı-iş-akışı ürününden çıkarıldı. Buradaki her koruma önce bir şey ters
 > gittiği için var: tek oturumda ikinci tur başlatıp yeniden adlandırmayı yarım
