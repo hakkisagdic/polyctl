@@ -120,8 +120,6 @@ Install polyctl outside the projects it governs, never into a `.venv` inside one
 and Python runs a `.pth` file it leaves before polyctl starts. polyctl names such a file and `polyctl doctor` names
 an installation inside the tree ([safety](docs/safety.md#what-python-runs-as-it-starts-from-inside-the-tree)).
 
-Until 0.7.0 polyctl was called ao, on PyPI ao-orchestrator, at github.com/hakkisagdic/agent-orchestrator (which GitHub now redirects); nothing of the old name is read any more - no command, variable, folder or format - and a project an older ao set up starts over with `polyctl init`.
-
 > **Where this came from.** Extracted from a 30-epic durable-workflow product built
 > over weeks by exactly this loop. Every guard in here exists because something went
 > wrong first: a watchdog that started a second turn on one session and left a rename

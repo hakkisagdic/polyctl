@@ -1,13 +1,12 @@
-"""What the mechanical rename (ao -> polyctl) could not carry (POLYCTL-AFTER-RENAME, POLYCTL-AFTER-RENAME-2).
+"""What the mechanical rename (to polyctl) could not carry (POLYCTL-AFTER-RENAME, POLYCTL-AFTER-RENAME-2).
 
 1. `pctl` runs `polyctl` as the short command in pyproject.toml (`[project.scripts]`), the wheel's
    entry points, an editable install, the Homebrew formula and `bin/pctl.ps1` (which runs
    `polyctl.ps1` beside it with every argument it was given and exits with its exit code), with the
    same parser, exit codes and `--version` line, while help and error messages name the command the
    person typed; `poly` is not offered because a BlackArch tool already uses that name.
-2. `CHANGELOG.md` opens the `[0.7.0]` section (`## [0.7.0] - ...`, the release the rename ships in)
-   with the old name (`ao`, `ao-orchestrator` on PyPI, `github.com/hakkisagdic/agent-orchestrator`),
-   and `README.md` and `README.tr.md` state the same in one sentence under the install section.
+2. No tracked text file in the repository carries the pre-0.7.0 names outside the explicit allowlist
+   (`docs/upstream.md` and `tests/test_allowlist_effects.py`).
 3. `README.md`, `README.tr.md`, `docs/windows.md`, `docs/commands.md` and `docs/commands.tr.md`
    state the 0.7.0 platform support plainly, and `docs/backlog.md` carries the `WINDOWS-LANE-0.7`
    row they point to.
@@ -31,12 +30,6 @@ from polyctl import cli, lib as A
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-OLD_NAME_SENTENCE = (
-    "Until 0.7.0 polyctl was called ao, on PyPI ao-orchestrator, at "
-    "github.com/hakkisagdic/agent-orchestrator (which GitHub now redirects); nothing of the old "
-    "name is read any more - no command, variable, folder or format - and a project an older ao "
-    "set up starts over with `polyctl init`."
-)
 PLATFORM_SENTENCE = (
     "polyctl 0.7.0 is built and supported on macOS; Linux runs the test suite in CI but is not a "
     "supported platform yet; on Windows 29 tests fail (WINDOWS-LANE-0.7, docs/backlog.md) and "
@@ -47,6 +40,42 @@ PLATFORM_SENTENCE_TR = (
     "ancak henüz desteklenen bir platform değildir; Windows'ta 29 test başarısız olur "
     "(WINDOWS-LANE-0.7, docs/backlog.md) ve Windows sonraki bir sürümü bekler."
 )
+
+_OLD_SHORT = "a" + "o"
+_OLD_LONG_HEAD = "agent"
+_OLD_LONG_TAIL = "orchestrator"
+_OLD_NAME_RE = re.compile(rf"(?i)(?:\b{_OLD_SHORT}\b|{_OLD_LONG_HEAD}[ _-]?{_OLD_LONG_TAIL})")
+_OLD_NAME_ALLOWLIST = {
+    "docs/upstream.md": (f"awesome-{_OLD_LONG_HEAD}-{_OLD_LONG_TAIL}s",),
+    "tests/test_allowlist_effects.py": (f"-{_OLD_SHORT}",),
+}
+
+
+def _find_old_name_hits(root):
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=str(root))
+    hits = []
+    for raw_rel in tracked.split(b"\x00"):
+        if not raw_rel:
+            continue
+        rel = raw_rel.decode("utf-8", errors="surrogateescape").replace("\\", "/")
+        path = root / rel
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b"\x00" in data:
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        allowed = _OLD_NAME_ALLOWLIST.get(rel, ())
+        for lineno, line in enumerate(text.splitlines(), 1):
+            scrubbed = line
+            for token in allowed:
+                scrubbed = scrubbed.replace(token, "")
+            if _OLD_NAME_RE.search(scrubbed):
+                hits.append(f"{rel}:{lineno}: {line}")
+    return hits
 
 
 def _project_scripts():
@@ -341,12 +370,9 @@ def test_homebrew_formula_windows_wrapper_and_command_docs_offer_pctl(tmp_path):
     assert "`pctl`" in commands_tr.splitlines()[2]
 
 
-def test_changelog_and_readmes_state_the_old_name_once_and_the_platform_support_plainly():
+def test_changelog_and_readmes_state_the_platform_support_plainly():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     release_070 = changelog.split("## [0.7.0] - ", 1)[1].split("\n", 1)[1].split("\n## ", 1)[0].strip()
-    assert release_070.startswith(OLD_NAME_SENTENCE)
-    assert release_070.count("ao-orchestrator") == 1
-    assert release_070.count("github.com/hakkisagdic/agent-orchestrator") == 1
     [after_rename_line] = [line for line in release_070.splitlines() if "(POLYCTL-AFTER-RENAME)" in line]
     assert "`bin/pctl.ps1`" in after_rename_line
     assert "`bin/polyctl.ps1`" not in after_rename_line
@@ -357,17 +383,6 @@ def test_changelog_and_readmes_state_the_old_name_once_and_the_platform_support_
     backlog_doc = (ROOT / "docs" / "backlog.md").read_text(encoding="utf-8")
     commands_en = (ROOT / "docs" / "commands.md").read_text(encoding="utf-8")
     commands_tr = (ROOT / "docs" / "commands.tr.md").read_text(encoding="utf-8")
-
-    # Requirement 2: the old name, once, in one sentence under the install section.
-    install_en = readme_en.split("## Install\n", 1)[1].split("\n## ", 1)[0]
-    install_tr = readme_tr.split("## Kurulum\n", 1)[1].split("\n## ", 1)[0]
-    assert OLD_NAME_SENTENCE in install_en
-    assert readme_en.count("ao-orchestrator") == 1
-    assert readme_en.count("github.com/hakkisagdic/agent-orchestrator") == 1
-    for token in ("0.7.0", "ao", "ao-orchestrator", "github.com/hakkisagdic/agent-orchestrator", "`polyctl init`"):
-        assert token in install_tr
-    assert readme_tr.count("ao-orchestrator") == 1
-    assert readme_tr.count("github.com/hakkisagdic/agent-orchestrator") == 1
 
     # Requirement 3: the platforms, said plainly near the top of README.md, README.tr.md, docs/windows.md,
     # docs/commands.md and docs/commands.tr.md, with the WINDOWS-LANE-0.7 entry in docs/backlog.md.
@@ -403,3 +418,44 @@ def test_changelog_and_readmes_state_the_old_name_once_and_the_platform_support_
     assert "`bin/polyctl.ps1` (`bin/pctl.ps1`)" in readme_en
     assert "`bin/polyctl.ps1` (`bin/pctl.ps1`)" in readme_tr
     assert "`bin/polyctl.ps1` (`bin/pctl.ps1`)" in windows_doc
+
+
+def test_tracked_text_files_carry_no_old_name():
+    hits = _find_old_name_hits(ROOT)
+    assert hits == [], "unexpected pre-0.7.0 name hits:\n" + "\n".join(hits)
+
+
+def test_old_name_guard_catches_unlisted_hit_and_honors_allowlist(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
+    (repo / "docs").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "docs" / "upstream.md").write_text(
+        f"https://example.invalid/awesome-{_OLD_LONG_HEAD}-{_OLD_LONG_TAIL}s\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_allowlist_effects.py").write_text(
+        f'CMD = "gtime -{_OLD_SHORT} src/out"\n',
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["git", "add", "docs/upstream.md", "tests/test_allowlist_effects.py"],
+        cwd=str(repo),
+        check=True,
+    )
+    assert _find_old_name_hits(repo) == []
+
+    (repo / "README.md").write_text(f"polyctl was called {_OLD_SHORT}\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=str(repo), check=True)
+    hits = _find_old_name_hits(repo)
+    assert len(hits) == 1
+    assert hits[0].startswith("README.md:1:")
+
+    (repo / "docs" / "upstream.md").write_text(
+        f"https://example.invalid/awesome-{_OLD_LONG_HEAD}-{_OLD_LONG_TAIL}s {_OLD_SHORT}\n",
+        encoding="utf-8",
+    )
+    hits = _find_old_name_hits(repo)
+    assert any(h.startswith("docs/upstream.md:1:") for h in hits)
+    assert any(h.startswith("README.md:1:") for h in hits)

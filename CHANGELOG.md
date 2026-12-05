@@ -77,8 +77,6 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ## [0.7.0] - 2026-11-03
 
-Until 0.7.0 polyctl was called ao, on PyPI ao-orchestrator, at github.com/hakkisagdic/agent-orchestrator (which GitHub now redirects); nothing of the old name is read any more - no command, variable, folder or format - and a project an older ao set up starts over with `polyctl init`.
-
 ### New commands
 
 - `pctl` runs `polyctl` as a short console script in `pyproject.toml`, the Homebrew formula and `bin/pctl.ps1`, with the same parser, exit codes and `polyctl <version>` line, and help and error messages name the command the person typed; both READMEs and `docs/windows.md` state that 0.7.0 is built and supported on macOS while Linux and Windows (`WINDOWS-LANE-0.7`) wait for a later release; this section opens with the rename (POLYCTL-AFTER-RENAME).
