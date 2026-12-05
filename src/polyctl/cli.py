@@ -88,6 +88,27 @@ def _prog_name(prog=None):
     return "pctl" if raw == "pctl" else "polyctl"
 
 
+# Top-level -g/--global scope policy (GLOBAL-FLAG-1):
+# config routes to the machine settings path; GLOBAL_NOOP_COMMANDS accept -g as a no-op;
+# every other command is refused with one line.
+GLOBAL_CONFIG_COMMANDS = frozenset({"config"})
+GLOBAL_NOOP_COMMANDS = frozenset({"events", "fleet", "room", "recall", "digest"})
+
+
+def _global_flag_refusal(prog, args):
+    """One-line refusal when -g/--global is given to any command outside config and GLOBAL_NOOP_COMMANDS, else None."""
+    if not getattr(args, "global_mode", False):
+        return None
+    cmd = getattr(args, "cmd", None)
+    if not cmd or cmd in GLOBAL_CONFIG_COMMANDS or cmd in GLOBAL_NOOP_COMMANDS:
+        return None
+    allowed = ", ".join(sorted(GLOBAL_NOOP_COMMANDS))
+    return (
+        f"{prog} {cmd}: -g/--global is refused: gate and ledger acts are per project and per person "
+        f"(only config and {allowed} accept -g)"
+    )
+
+
 def build_parser(root=None, prog=None):
     """The whole `polyctl` command line, built without running a command.
 
@@ -100,6 +121,10 @@ def build_parser(root=None, prog=None):
     """
     p = argparse.ArgumentParser(prog=_prog_name(prog), description="polyctl (observation layer)")
     p.add_argument("-C", "--root", help="project directory (default: nearest .polyctl/ or git root)")
+    p.add_argument(
+        "-g", "--global", dest="global_mode", action="store_true",
+        help="machine-wide scope (for config: same as --machine; accepted as a no-op by machine-wide views)",
+    )
     p.add_argument("--version", action="version", version=f"polyctl {__version__}")
     sub = p.add_subparsers(dest="cmd")
 
@@ -928,6 +953,7 @@ def main(argv=None, prog=None):
         # The project the command is for, read before the rest, so --agent knows its own adapters (HARNESS-SETUP-3).
         early = argparse.ArgumentParser(add_help=False, exit_on_error=False)
         early.add_argument("-C", "--root")
+        early.add_argument("-g", "--global", dest="global_mode", action="store_true")
         try:
             given = early.parse_known_args(argv)[0].root
         except argparse.ArgumentError:
@@ -941,6 +967,10 @@ def main(argv=None, prog=None):
         if not getattr(args, "fn", None):
             p.print_help()
             return 0
+        refused = _global_flag_refusal(prog, args)
+        if refused:
+            print(refused, file=sys.stderr)
+            return 2
         command = f"{prog} {args.cmd}"
         root = A.find_root(args.root)
         record = args.cmd not in ("export", "spec", "archon") and not (args.cmd == "watch" and getattr(args, "web", False))

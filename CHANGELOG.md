@@ -14,6 +14,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ### Behaviour changes
 
+- Top-level `-g`/`--global` routes `polyctl -g config list|get|set|unset` through the same machine settings path and file as `--machine` (`~/.polyctl/settings.json`, with `--machine` unchanged), is accepted as a no-op by `events`, `fleet`, `room`, `recall` and `digest`, and is refused with a one-line explanation on every per-project gate, ledger or person command (part of GLOBAL-FLAG-1).
 - When `catchup.every_hours` is above 0 and a review or gates waiver is open, the watchdog starts one detached `polyctl catchup --limit` (`catchup.limit`) that spends the reviewer's quota. The default `0` starts none, and a person runs `polyctl catchup` as before. Exit 1 tells a person once (`catchup-failed`, six hours); exit 3 waits out the interval ([watchdog](docs/watchdog.md), [configuration](docs/configuration.md)).
 
 ### Security
