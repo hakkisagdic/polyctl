@@ -4280,7 +4280,7 @@ def _second_work_review(cfg, chain, first, prompt, diff_bytes, tree, treeless, s
     return extra, out, None
 
 
-def cmd_review(cfg, args):
+def _cmd_review_bare(cfg, args):
     """Review the working tree with an actor that did not write it.
 
     `reviewer != implementer` is stated in the safety model and was, until this

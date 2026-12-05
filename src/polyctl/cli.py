@@ -101,13 +101,15 @@ def _with_arsenal_record(kind, fn):
         emit_polyctl_record(cfg, kind, 0 if rc is None else rc, args)
         return rc
 
+    _wrapped.__name__ = _wrapped.__qualname__ = "cmd_" + kind.replace("-", "_")
     return _wrapped
 
 
-cmd_verify = _with_arsenal_record("verify", cmd_verify)
-cmd_review = _with_arsenal_record("review", cmd_review)
-cmd_commit_ok = _with_arsenal_record("commit-ok", cmd_commit_ok)
-cmd_commit = _with_arsenal_record("commit", cmd_commit)
+# The parts define the bare handlers; each public name is bound once, here, to its recorded form (PARTS-ONE-NAME).
+cmd_verify = _with_arsenal_record("verify", _cmd_verify_bare)
+cmd_review = _with_arsenal_record("review", _cmd_review_bare)
+cmd_commit_ok = _with_arsenal_record("commit-ok", _cmd_commit_ok_bare)
+cmd_commit = _with_arsenal_record("commit", _cmd_commit_bare)
 
 
 def _prog_name(prog=None):

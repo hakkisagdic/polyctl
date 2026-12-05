@@ -557,7 +557,7 @@ def _rerun_waived_gates(cfg, root, item, wait=None):
     return True, names, None
 
 
-def cmd_verify(cfg, args):
+def _cmd_verify_bare(cfg, args):
     """Run the project's declared gates ourselves and record what we measured.
 
     The whole point of a second agent is not needing to trust the first one's
@@ -1013,7 +1013,7 @@ def _commit_ok_coordination(cfg, args, candidate):
     return 0
 
 
-def cmd_commit_ok(cfg, args):
+def _cmd_commit_ok_bare(cfg, args):
     """Grant authority only for the exact, isolated tree in Git's index."""
     root = cfg["root"]
     try:
@@ -1995,7 +1995,7 @@ def _message_bytes(root, message, file):
         return fh.read()
 
 
-def cmd_commit(cfg, args):
+def _cmd_commit_bare(cfg, args):
     """Commit the staged candidate in the one form a tool grant can safely allow (#58).
 
     A grant of `git commit:*` is a grant of `git commit --no-verify`, the flag that
