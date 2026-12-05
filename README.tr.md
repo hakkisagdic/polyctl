@@ -98,6 +98,7 @@ pre-commit hook'u başka her commit'i reddeder; push asla yetkilendirilmez
   harness için ölçer: kiro-cli, soracak kişi yokken güvenilmeyen araçları yine de çalıştırdığı
   için Kiro gözden geçireni, polyctl'in onun için yazdığı salt okur bir ajan olarak koşar.
 - **Makineyi yapılandırır.** `polyctl -g config [list|get|set|unset]` makine geneli ayarları (`~/.polyctl/settings.json`, `--machine` ile aynı dosya) okur ve günceller; gate, defter ve kişi komutları ise proje ve kişi bazlı kaldıkları için `-g` bayrağını reddeder.
+- **Proje kayıt defterini yönetir.** `polyctl -g projects list --json` `~/.polyctl/projects.json` dosyasını eski satırlara dokunmadan okur; `add`, `state`, `tier`, `manage`, `unmanage`, `adopt` ve `forget` ise projeleri (örneğin `acme-api`) atomik olarak günceller ve her değişikliği `~/.polyctl/events.jsonl` günlüğüne yazar.
 
 Her komut [docs/commands.tr.md](docs/commands.tr.md) içinde.
 

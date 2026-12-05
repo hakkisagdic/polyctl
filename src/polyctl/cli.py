@@ -93,20 +93,39 @@ def _prog_name(prog=None):
 # every other command is refused with one line.
 GLOBAL_CONFIG_COMMANDS = frozenset({"config"})
 GLOBAL_NOOP_COMMANDS = frozenset({"events", "fleet", "room", "recall", "digest"})
+# Machine-wide commands that run without a project: `-g projects` reads and writes the project registry.
+GLOBAL_REGISTRY_COMMANDS = frozenset({"projects"})
 
 
 def _global_flag_refusal(prog, args):
-    """One-line refusal when -g/--global is given to any command outside config and GLOBAL_NOOP_COMMANDS, else None."""
+    """One-line refusal when -g/--global is given to a command outside the config, no-op and registry sets, else None."""
     if not getattr(args, "global_mode", False):
         return None
     cmd = getattr(args, "cmd", None)
-    if not cmd or cmd in GLOBAL_CONFIG_COMMANDS or cmd in GLOBAL_NOOP_COMMANDS:
+    if not cmd or cmd in GLOBAL_CONFIG_COMMANDS | GLOBAL_NOOP_COMMANDS | GLOBAL_REGISTRY_COMMANDS:
         return None
-    allowed = ", ".join(sorted(GLOBAL_NOOP_COMMANDS))
+    allowed = ", ".join(sorted(GLOBAL_NOOP_COMMANDS | GLOBAL_REGISTRY_COMMANDS))
     return (
         f"{prog} {cmd}: -g/--global is refused: gate and ledger acts are per project and per person "
         f"(only config and {allowed} accept -g)"
     )
+
+
+def _first_command(argv):
+    """The subcommand name in argv (first positional word after the top-level options), or None."""
+    words = list(sys.argv[1:] if argv is None else argv)
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word in ("-C", "--root"):
+            i += 2
+            continue
+        if word == "--":
+            return words[i + 1] if i + 1 < len(words) else None
+        if not word.startswith("-"):
+            return word
+        i += 1
+    return None
 
 
 def build_parser(root=None, prog=None):
@@ -794,7 +813,38 @@ def build_parser(root=None, prog=None):
     sr = sub.add_parser("source", help="external work queues feeding the board")
     sr.add_argument("action", choices=["list", "status", "import"], nargs="?", default="status")
     sr.set_defaults(fn=cmd_source)
-    sub.add_parser("projects", help="workspaces with a local agent session").set_defaults(fn=cmd_projects)
+    pr_cmd = sub.add_parser("projects", help="workspaces with a local agent session; with -g, the machine project registry")
+    pr_cmd.set_defaults(fn=cmd_projects)
+    pr_sub = pr_cmd.add_subparsers(
+        dest="projects_cmd",
+        metavar="{list,add,state,tier,manage,unmanage,forget,adopt}",
+    )
+    pr_ls = pr_sub.add_parser("list", help="with -g: list registered projects")
+    pr_ls.add_argument("--json", action="store_true", help="print the registry as one JSON document")
+    pr_ls.set_defaults(fn=cmd_projects)
+    pr_add = pr_sub.add_parser("add", help="with -g: register a project directory")
+    pr_add.add_argument("path", help="directory to register")
+    pr_add.set_defaults(fn=cmd_projects)
+    pr_st = pr_sub.add_parser("state", help="with -g: set a project's state")
+    pr_st.add_argument("key", help="registered project key")
+    pr_st.add_argument("state", choices=list(A.REGISTRY_STATES), help="new state: active, archived, or done")
+    pr_st.set_defaults(fn=cmd_projects)
+    pr_ti = pr_sub.add_parser("tier", help="with -g: set a project's integer tier")
+    pr_ti.add_argument("key", help="registered project key")
+    pr_ti.add_argument("tier", type=int, help="tier number")
+    pr_ti.set_defaults(fn=cmd_projects)
+    pr_mg = pr_sub.add_parser("manage", help="with -g: mark a project as managed")
+    pr_mg.add_argument("key", help="registered project key")
+    pr_mg.set_defaults(fn=cmd_projects)
+    pr_um = pr_sub.add_parser("unmanage", help="with -g: mark a project as unmanaged")
+    pr_um.add_argument("key", help="registered project key")
+    pr_um.set_defaults(fn=cmd_projects)
+    pr_fg = pr_sub.add_parser("forget", help="with -g: remove a project from the registry")
+    pr_fg.add_argument("key", help="registered project key")
+    pr_fg.set_defaults(fn=cmd_projects)
+    pr_ad = pr_sub.add_parser("adopt", help="with -g: register every .polyctl-project under a directory")
+    pr_ad.add_argument("path", help="directory tree to scan (never scans $HOME unasked)")
+    pr_ad.set_defaults(fn=cmd_projects)
     adp = sub.add_parser("adapters", help="adapter registry: list, validate a candidate, run conformance")
     adp.add_argument("action", nargs="?", choices=["list", "validate", "conform"], default="list")
     adp.add_argument("target", nargs="?", help="an adapter id or a JSON file")
@@ -955,11 +1005,17 @@ def main(argv=None, prog=None):
         early.add_argument("-C", "--root")
         early.add_argument("-g", "--global", dest="global_mode", action="store_true")
         try:
-            given = early.parse_known_args(argv)[0].root
+            early_ns = early.parse_known_args(argv)[0]
+            given, is_global = early_ns.root, early_ns.global_mode
         except argparse.ArgumentError:
-            given = None                        # the parser proper names what is wrong, as `prog`
-        p = build_parser(A.find_root(given if given and os.path.isdir(os.path.expanduser(given)) else None), prog=prog)
+            given, is_global = None, False      # the parser proper names what is wrong, as `prog`
+        # `-g projects` needs no project: it must not look for one from the working directory.
+        registry = is_global and _first_command(argv) in GLOBAL_REGISTRY_COMMANDS
+        parser_root = None if registry else A.find_root(given if given and os.path.isdir(os.path.expanduser(given)) else None)
+        p = build_parser(parser_root, prog=prog)
         args = p.parse_args(argv)
+        if args.global_mode and args.root and args.cmd in GLOBAL_REGISTRY_COMMANDS:
+            p.exit(2, f"{prog}: error: -g/--global {args.cmd} cannot be combined with -C/--root\n")
         if args.root and not os.path.isdir(os.path.expanduser(args.root)):
             # Taken at face value, a missing directory showed an empty panel and exited 0.
             what = "not a directory" if os.path.exists(os.path.expanduser(args.root)) else "no such directory"
@@ -972,6 +1028,8 @@ def main(argv=None, prog=None):
             print(refused, file=sys.stderr)
             return 2
         command = f"{prog} {args.cmd}"
+        if args.global_mode and args.cmd in GLOBAL_REGISTRY_COMMANDS:
+            return args.fn({}, args) or 0
         root = A.find_root(args.root)
         record = args.cmd not in ("export", "spec", "archon") and not (args.cmd == "watch" and getattr(args, "web", False))
         cfg = A.load_config(root, record=record)

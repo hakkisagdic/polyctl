@@ -1524,7 +1524,79 @@ def _cmd_watchdog(cfg, args):
         print(f"  launchctl: {out}")
 
 
+def _cmd_global_projects(args):
+    subcmd = getattr(args, "projects_cmd", None) or "list"
+    if subcmd == "list":
+        rows = A.project_registry()
+        if getattr(args, "json", False):
+            print(json.dumps({k: rows[k] for k in sorted(rows)}, ensure_ascii=False, indent=2))
+            return 0
+        if not rows:
+            print("No registered projects.")
+            return 0
+        print(f"{'key':<24}{'state':<10}{'tier':<6}{'managed':<9}root")
+        for key, row in sorted(rows.items()):
+            state = str(row.get("state") or "—")[:9]
+            tier = str(row["tier"]) if "tier" in row else "—"
+            managed = ("yes" if row["managed"] else "no") if "managed" in row else "—"
+            print(f"{key[:23]:<24}{state:<10}{tier:<6}{managed:<9}{row['root']}")
+        return 0
+    if subcmd == "add":
+        try:
+            key, row, added = A.registry_add(args.path)
+        except (ValueError, OSError) as exc:
+            print(f"polyctl projects add: {exc}", file=sys.stderr)
+            return 2
+        print(f"{'added' if added else 'already registered:'} {key} -> {row['root']}")
+        return 0
+    if subcmd in ("state", "tier", "manage", "unmanage"):
+        field, value = (
+            ("state", args.state) if subcmd == "state" else
+            ("tier", args.tier) if subcmd == "tier" else
+            ("managed", subcmd == "manage")
+        )
+        try:
+            A.registry_set_field(args.key, field, value)
+        except KeyError:
+            print(f"polyctl projects {subcmd}: unknown project key {args.key!r}", file=sys.stderr)
+            return 1
+        except ValueError as exc:
+            print(f"polyctl projects {subcmd}: {exc}", file=sys.stderr)
+            return 2
+        shown = ("true" if value else "false") if isinstance(value, bool) else value
+        print(f"{args.key}: {field}={shown}")
+        return 0
+    if subcmd == "forget":
+        try:
+            A.registry_forget(args.key)
+        except KeyError:
+            print(f"polyctl projects forget: unknown project key {args.key!r}", file=sys.stderr)
+            return 1
+        print(f"forgot {args.key}")
+        return 0
+    if subcmd == "adopt":
+        try:
+            added = A.registry_adopt(args.path)
+        except (ValueError, OSError) as exc:
+            print(f"polyctl projects adopt: {exc}", file=sys.stderr)
+            return 2
+        if not added:
+            print(f"adopted 0 project(s) under {os.path.realpath(os.path.expanduser(args.path))}")
+            return 0
+        for key, row in added:
+            print(f"adopted {key} -> {row['root']}")
+        return 0
+    return 2
+
+
 def cmd_projects(cfg, args):
+    if getattr(args, "global_mode", False):
+        return _cmd_global_projects(args)
+    subcmd = getattr(args, "projects_cmd", None)
+    if subcmd:
+        print(f"polyctl projects: `{subcmd}` requires -g / --global (run: polyctl -g projects {subcmd})",
+              file=sys.stderr)
+        return 2
     ws = A.all_workspaces()
     if not ws:
         print("No local agent sessions found.")
@@ -1542,6 +1614,7 @@ def cmd_projects(cfg, args):
               "each keeps its own files under its key:")
         for key, where in rows:
             print(f"  {key:<28}{where}")
+    print(f"{C['dim']}For registered projects, run: polyctl -g projects list{C['reset']}")
 
 
 def cmd_adapters(cfg, args):

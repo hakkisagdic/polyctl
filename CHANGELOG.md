@@ -12,6 +12,10 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ## [Unreleased]
 
+### New commands
+
+- `polyctl -g projects` (`list [--json]`, `add`, `state`, `tier`, `manage`, `unmanage`, `forget`, `adopt`) manages the v2 project registry in `~/.polyctl/projects.json` with optional `state`, `tier`, `managed`, `install`, `mode` and `seen` fields while leaving untouched older rows byte-identical, appending reversible `registry-set` events to `~/.polyctl/events.jsonl`, and pointing `polyctl projects` to `-g projects` ([commands](docs/commands.md)) (GLOBAL-FLAG-1).
+
 ### Behaviour changes
 
 - Top-level `-g`/`--global` routes `polyctl -g config list|get|set|unset` through the same machine settings path and file as `--machine` (`~/.polyctl/settings.json`, with `--machine` unchanged), is accepted as a no-op by `events`, `fleet`, `room`, `recall` and `digest`, and is refused with a one-line explanation on every per-project gate, ledger or person command (part of GLOBAL-FLAG-1).

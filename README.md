@@ -97,6 +97,7 @@ the pre-commit hook refuses every other commit; push is never granted
 
 - **Sizes the process to the work.** Slice types choose gate weight: bugfix, poc, feature (default), or enterprise; lite/full still decides enforcement ([slices](docs/slices.md)).
 - **Configures the machine.** `polyctl -g config [list|get|set|unset]` reads and updates machine-wide settings (`~/.polyctl/settings.json`, the same path as `--machine`), while gate, ledger and person commands refuse `-g` because they stay per project and per person.
+- **Manages the project registry.** `polyctl -g projects list --json` reads `~/.polyctl/projects.json` without touching existing rows, while `add`, `state`, `tier`, `manage`, `unmanage`, `adopt`, and `forget` update projects (such as `acme-api`) atomically and record each change in `~/.polyctl/events.jsonl`.
 
 Every command is in [docs/commands.md](docs/commands.md).
 
