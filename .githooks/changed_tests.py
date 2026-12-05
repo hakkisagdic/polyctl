@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The test files a push touches, which the pre-push hook runs before the whole suite.
 
 Git hands the hook one line per ref on standard input, `<local ref> <local sha> <remote ref> <remote
