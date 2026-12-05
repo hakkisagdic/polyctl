@@ -259,8 +259,12 @@ def test_k4_records_tail_filters_and_json_output(tmp_path, monkeypatch, capsys):
     assert "keysmith" in out_human.out
 
 
-def test_k5_docs_arsenal_records_contains_glossary_and_storage_contract():
-    doc_path = ROOT / "docs" / "arsenal-records.md"
+@pytest.mark.parametrize("name, placeholder, other", [
+    ("arsenal-records.md", "<tool>", "arsenal-records.tr.md"),
+    ("arsenal-records.tr.md", "<araç>", "arsenal-records.md"),
+])
+def test_k5_docs_arsenal_records_contains_glossary_and_storage_contract(name, placeholder, other):
+    doc_path = ROOT / "docs" / name
     assert doc_path.is_file()
     text = doc_path.read_text(encoding="utf-8")
 
@@ -270,9 +274,10 @@ def test_k5_docs_arsenal_records_contains_glossary_and_storage_contract():
     expected_storage = "${ARSENAL_RECORDS_DIR:-${XDG_STATE_HOME:-~/.local/state}/arsenal/records}/<tool>/<YYYY-MM-DD>.jsonl"
     assert expected_storage in text
     assert '"arsenal-kayit/1"' in text
-    assert "<araç> doctor --json" in text
-    assert "<araç> where --json" in text
-    assert "<araç> mcp" in text
+    assert f"{placeholder} doctor --json" in text
+    assert f"{placeholder} where --json" in text
+    assert f"{placeholder} mcp" in text
+    assert f"]({other})" in text, f"{name} does not link its other language"
 
 
 def test_k6_stdlib_only_python39_syntax_and_packaged_schema(tmp_path, monkeypatch):
