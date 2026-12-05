@@ -31,3 +31,6 @@ agent-mail/*.md
 .codex/
 .mcp.json
 semantic-review/
+
+# scripts/gate.sh keeps the test virtualenv inside the checkout
+.venv/

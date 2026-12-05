@@ -180,6 +180,21 @@ def group_cpu_seconds(pgid):
                 total += (int(fields[11]) + int(fields[12])) / tick
                 found = True
         return total if found else None
+    backend = _backend()
+    if hasattr(backend, "cpu_seconds"):
+        # macOS through libproc, so the answer does not depend on starting ps; ps when libproc fails.
+        try:
+            for pid in backend.all_pids():
+                member = backend.info(pid)
+                if member is None or member["pgid"] != pgid:
+                    continue
+                seconds = backend.cpu_seconds(pid)
+                if seconds is not None:
+                    total += seconds
+                    found = True
+            return total if found else None
+        except Exception:
+            total, found = 0.0, False
     for line in _run(["ps", "-A", "-o", "pgid=,time="]).splitlines():
         parts = line.split()
         if len(parts) != 2 or not parts[0].isdigit() or int(parts[0]) != pgid:
@@ -206,6 +221,9 @@ class _Darwin:
         self.libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
         self.libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
         self.argmax = self._sysctl_int([self.CTL_KERN, self.KERN_ARGMAX])
+        # proc_taskinfo counts CPU in Mach absolute time units; the timebase turns them into nanoseconds.
+        base = (ctypes.c_uint32 * 2)()
+        self.tick_ns = base[0] / base[1] if self.libc.mach_timebase_info(base) == 0 and base[1] else None
 
     def _sysctl_int(self, mib):
         arr = (ctypes.c_int * len(mib))(*mib)
@@ -273,14 +291,34 @@ class _Darwin:
         return None if info is None else max(0, int(time.time()) - info["start"])
 
     SZOMB = 5
+    KERN_PROC, KERN_PROC_PID, KINFO_PROC_SIZE, P_STAT = 14, 1, 648, 36
+    PROC_PIDTASKINFO, TASKINFO_SIZE = 4, 96
 
     def zombie(self, pid):
-        buf = ctypes.create_string_buffer(self.BSDINFO_SIZE * 2)
-        n = self.libproc.proc_pidinfo(pid, self.PROC_PIDTBSDINFO, ctypes.c_uint64(0), buf, ctypes.sizeof(buf))
-        if n < self.BSDINFO_SIZE:
+        # PROC_PIDTBSDINFO fails on a zombie, so the state comes from sysctl(KERN_PROC_PID), which still holds the
+        # zombie's kinfo_proc (extern_proc.p_stat at byte 36) and answers no bytes for a pid that does not exist.
+        # Read here, a sandbox that may not start ps (a gate cage) still tells a zombie from a live process.
+        mib = (ctypes.c_int * 4)(self.CTL_KERN, self.KERN_PROC, self.KERN_PROC_PID, int(pid))
+        buf = ctypes.create_string_buffer(self.KINFO_PROC_SIZE)
+        sz = ctypes.c_size_t(ctypes.sizeof(buf))
+        if self.libc.sysctl(mib, 4, buf, ctypes.byref(sz), None, 0) != 0:
             return None
-        status, = struct.unpack_from("I", buf.raw, 4)
-        return status == self.SZOMB
+        if sz.value == 0:
+            return False
+        if sz.value <= self.P_STAT:
+            return None
+        return buf.raw[self.P_STAT] == self.SZOMB
+
+    def cpu_seconds(self, pid):
+        """User plus system CPU seconds of one process (PROC_PIDTASKINFO), or None where it cannot be read."""
+        if not self.tick_ns:
+            return None
+        buf = ctypes.create_string_buffer(self.TASKINFO_SIZE * 2)
+        n = self.libproc.proc_pidinfo(pid, self.PROC_PIDTASKINFO, ctypes.c_uint64(0), buf, ctypes.sizeof(buf))
+        if n < self.TASKINFO_SIZE:
+            return None
+        user, system = struct.unpack_from("QQ", buf.raw, 16)
+        return (user + system) * self.tick_ns / 1e9
 
 
 # ---------------------------------------------------------------- Linux (/proc)

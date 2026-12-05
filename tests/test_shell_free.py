@@ -367,6 +367,9 @@ def test_the_readings_of_a_start_that_are_text_are_read_whole():
 
 @pytest.mark.skipif(os.name == "nt", reason="ps and lsof are the POSIX fallbacks; Windows reads CIM")
 def test_the_ps_and_lsof_fallbacks_start_no_shell(monkeypatch):
+    # The fallbacks are ps and lsof themselves: where a sandbox may not start ps (a gate cage), there is none to watch.
+    if not procs._run(["ps", "-o", "pid=", "-p", str(os.getpid())]).strip():
+        pytest.skip("ps cannot be started here, so its fallback cannot run")
     started, real_run = [], subprocess.run
 
     def run(argv, **kwargs):
