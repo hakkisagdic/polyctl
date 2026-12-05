@@ -367,6 +367,7 @@ start. Run anything in a repository whose owner has not approved it.
 | `polyctl security-scan [--json]` | scan staged or specified paths for secrets, API keys and PII |
 | `polyctl compliance [status\|export\|verify]` | export and verify compliance and audit evidence bundles |
 | `polyctl policy [status\|init\|bind\|set-rules\|check]` | role bindings and policy-as-code checks |
+| `polyctl records validate <path>` / `polyctl records tail [--tool T] [--since 2h] [-n 20] [--json]` | validate and tail shared `arsenal-kayit/1` JSONL record files (`0` clean, `2` unreadable/usage, `3` findings) |
 
 Every time a command takes (`--since`, `--until`, `--days`, `--window`, `polyctl since`,
 `polyctl mail compact`) is written `30m`, `2h`, `1d`, `1w`, `today`, `yesterday` or a date
