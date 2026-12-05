@@ -7,6 +7,7 @@ this module's namespace; the playbook, src/polyctl/skill/SKILL.md, lists each on
 Standard library only. Observation of an agent's session is strictly read-only.
 """
 import argparse
+import functools
 import json
 import os
 import shutil
@@ -76,6 +77,37 @@ from .archon import (
     cmd_archon_record,
     cmd_archon_runs,
 )
+from .records import (
+    cmd_records_help,
+    cmd_records_tail,
+    cmd_records_validate,
+    emit_polyctl_record,
+)
+
+_RECORD_ACTIVE = set()
+
+
+def _with_arsenal_record(kind, fn):
+    """Wrap a polyctl command handler to emit an opt-in `arsenal-kayit/1` line when the records root exists."""
+    @functools.wraps(fn)
+    def _wrapped(cfg, args):
+        if kind in _RECORD_ACTIVE:
+            return fn(cfg, args)
+        _RECORD_ACTIVE.add(kind)
+        try:
+            rc = fn(cfg, args)
+        finally:
+            _RECORD_ACTIVE.discard(kind)
+        emit_polyctl_record(cfg, kind, 0 if rc is None else rc, args)
+        return rc
+
+    return _wrapped
+
+
+cmd_verify = _with_arsenal_record("verify", cmd_verify)
+cmd_review = _with_arsenal_record("review", cmd_review)
+cmd_commit_ok = _with_arsenal_record("commit-ok", cmd_commit_ok)
+cmd_commit = _with_arsenal_record("commit", cmd_commit)
 
 
 def _prog_name(prog=None):
@@ -964,6 +996,19 @@ def build_parser(root=None, prog=None):
     ar_lo = ar_sub.add_parser("leftovers", help="list worktrees and branches of finished runs")
     ar_lo.add_argument("--repo", required=True, metavar="DIR", help="git repository directory to inspect")
     ar_lo.set_defaults(fn=cmd_archon_leftovers)
+    rc = sub.add_parser("records", help="validate and tail shared arsenal-kayit/1 record files")
+    rc.set_defaults(fn=cmd_records_help)
+    rc_sub = rc.add_subparsers(dest="records_cmd", metavar="{validate,tail}")
+    rc_val = rc_sub.add_parser("validate", help="validate an arsenal-kayit/1 file or directory")
+    rc_val.add_argument("path", metavar="PATH", help="JSONL file or directory of JSONL files")
+    rc_val.add_argument("--json", action="store_true", help="print findings as JSON")
+    rc_val.set_defaults(fn=cmd_records_validate)
+    rc_tail = rc_sub.add_parser("tail", help="print newest matching records from the Arsenal records folder")
+    rc_tail.add_argument("--tool", help="filter by tool name")
+    rc_tail.add_argument("--since", type=A.time_arg(), help="written at or after: 30m, 2h, today, a date (2026-09-26)")
+    rc_tail.add_argument("-n", type=int, default=20, help="newest N records (default 20; 0 shows all)")
+    rc_tail.add_argument("--json", action="store_true", help="print each record as one JSON line")
+    rc_tail.set_defaults(fn=cmd_records_tail)
     return p
 
 
@@ -1031,7 +1076,7 @@ def main(argv=None, prog=None):
         if args.global_mode and args.cmd in GLOBAL_REGISTRY_COMMANDS:
             return args.fn({}, args) or 0
         root = A.find_root(args.root)
-        record = args.cmd not in ("export", "spec", "archon") and not (args.cmd == "watch" and getattr(args, "web", False))
+        record = args.cmd not in ("export", "spec", "archon", "records") and not (args.cmd == "watch" and getattr(args, "web", False))
         cfg = A.load_config(root, record=record)
         return maybe_meter_cmd(cfg["root"], args, lambda: args.fn(cfg, args) or 0)
     except KeyboardInterrupt:

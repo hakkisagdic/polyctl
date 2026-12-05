@@ -15,6 +15,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 ### New commands
 
 - `polyctl -g projects` (`list [--json]`, `add`, `state`, `tier`, `manage`, `unmanage`, `forget`, `adopt`) manages the v2 project registry in `~/.polyctl/projects.json` with optional `state`, `tier`, `managed`, `install`, `mode` and `seen` fields while leaving untouched older rows byte-identical, appending reversible `registry-set` events to `~/.polyctl/events.jsonl`, and pointing `polyctl projects` to `-g projects` ([commands](docs/commands.md)) (GLOBAL-FLAG-1).
+- `polyctl records validate` and `polyctl records tail` validate and read the shared `arsenal-kayit/1` JSONL record format against the packaged JSON schema ([arsenal-records](docs/arsenal-records.md)). When the records root directory (`${ARSENAL_RECORDS_DIR:-${XDG_STATE_HOME:-~/.local/state}/arsenal/records}`) exists, `polyctl` also writes `verify`, `review`, `commit-ok` and `commit` outcomes under `tool:"polyctl"`; when absent, nothing is written and existing behaviour is unchanged.
 
 ### Behaviour changes
 
