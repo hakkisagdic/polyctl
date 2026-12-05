@@ -1695,7 +1695,7 @@ def cmd_config(cfg, args):
     if args.action == "get":
         print(project_mode(cfg) if key == "mode" else S.get(cfg, key))
         return 0
-    machine = bool(getattr(args, "machine", False))
+    machine = bool(getattr(args, "machine", False)) or bool(getattr(args, "global_mode", False))
     if S.SETTINGS[key].scope == "machine" and not machine:
         print(f"{key} governs the whole machine; set it with --machine")
         return 2

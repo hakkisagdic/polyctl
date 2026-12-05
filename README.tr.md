@@ -97,6 +97,7 @@ pre-commit hook'u başka her commit'i reddeder; push asla yetkilendirilmez
 - **Güvenle gözden geçirir.** Gözden geçiren yalnızca okuyan araçlarla çalışır ve polyctl bunu her
   harness için ölçer: kiro-cli, soracak kişi yokken güvenilmeyen araçları yine de çalıştırdığı
   için Kiro gözden geçireni, polyctl'in onun için yazdığı salt okur bir ajan olarak koşar.
+- **Makineyi yapılandırır.** `polyctl -g config [list|get|set|unset]` makine geneli ayarları (`~/.polyctl/settings.json`, `--machine` ile aynı dosya) okur ve günceller; gate, defter ve kişi komutları ise proje ve kişi bazlı kaldıkları için `-g` bayrağını reddeder.
 
 Her komut [docs/commands.tr.md](docs/commands.tr.md) içinde.
 
