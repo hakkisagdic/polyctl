@@ -15,7 +15,6 @@ import time
 from datetime import datetime, timedelta
 
 EVIDENCE_FILE = A.PLATFORM_RUNS_FILE
-CLASSES = ("product", "analysis", "ceremony", "coordination")
 BOARD_ORDER = ("running", "queued", "blocked", "verified", "inbox", "done", "rejected")
 
 

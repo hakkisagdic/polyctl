@@ -28,24 +28,6 @@ EXIT_USAGE = 2
 EXIT_FINDINGS = 3
 DETAIL_MAX_LEN = 500
 
-RECORD_FIELDS = (
-    "v",
-    "ts",
-    "tool",
-    "kind",
-    "ok",
-    "item",
-    "lane",
-    "run",
-    "slice",
-    "gate",
-    "source",
-    "quota",
-    "cost_usd",
-    "detail",
-    "undo",
-)
-
 _TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$")
 _SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _TOOL_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")

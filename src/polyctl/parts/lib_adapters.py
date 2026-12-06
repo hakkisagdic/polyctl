@@ -9,7 +9,6 @@ where it stood; it is not importable on its own.
 # ---- the role table is real, and messages are addressed to roles (#79, #31) -------------
 
 ROLE_BLOCKS = ("implementer", "architect", "reviewer")
-MAIL_PARTIES = (*ROLE_BLOCKS, "admin", "person")
 
 
 def effective_roles(root, cfg):
@@ -234,9 +233,6 @@ def write_project_config(root, text):
 
 ADAPTER_CONTRACT = 1
 ADAPTER_VERIFIED = ("full", "partial", "documented", "untested", "planned")
-ADAPTER_PLACEHOLDERS = ("prompt", "session", "model", "effort", "mode", "cwd", "escaped_cwd", "workspace_hash",
-                        "timeout", "tools", "schema", "max_steps", "provider", "name", "n", "tokens", "dir", "path",
-                        "agent", "agent_login", "branch", "issue", "lane", "pr", "url", "diff_file", "output", "tree")
 
 
 def adapter_layers(root=None):
