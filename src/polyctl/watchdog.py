@@ -2904,9 +2904,6 @@ def credits_told(kind, account):
     return f"{kind}:{account or 'unnamed'}"
 
 
-DECISION_HUMAN_AFTER = S.default("decisions.human_after_minutes") * 60
-
-
 def escalate_open_decisions(root, project, dry_run=False, now=None, since=0):
     """A decision nobody has answered reaches a person (#20).
 

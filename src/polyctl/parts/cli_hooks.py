@@ -27,10 +27,6 @@ _HOOK_REPOSITORY_ENV = {
     "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_LITERAL_PATHSPECS",
     "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
 }
-_CURRENT_STATES = {
-    "current-local (behavior unverified)",
-    "current-scoped (behavior unverified)",
-}
 
 
 class _HookResolutionError(RuntimeError):
