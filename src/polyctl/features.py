@@ -9,7 +9,6 @@ shares below were measured on the first pilot (`polyctl cost`) and are refined b
 it. What each costs is measured, never estimated: `polyctl cost --features` (#10).
 """
 import json
-import os
 UTF8 = "utf-8"    # every text file polyctl writes or reads; Windows would otherwise use cp1252
 
 # key: (label, default, what it spends). What each costs is measured by `polyctl cost --features` (#10).

@@ -15,7 +15,6 @@ live with credentials, 0600, never in a repository.
 """
 import json
 import os
-import time
 import urllib.request
 
 from . import lib as A, storage
