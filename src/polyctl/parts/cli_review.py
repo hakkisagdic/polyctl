@@ -3093,7 +3093,6 @@ def cmd_collect_review(cfg, args):
     The binding is read from where polyctl wrote the request, outside the tree, with the request's slice, scope, boundary,
     criteria and threat model; the review records the answer only for the bytes the request names (REVIEW-PATH-HIGHS).
     """
-    from types import SimpleNamespace
     root = cfg["root"]
     refusal = A.agent_harness_refusal()
     if refusal:
@@ -4293,7 +4292,6 @@ def _cmd_review_bare(cfg, args):
     one is available. Its identity is recorded in the review, and commit-ok
     refuses a review whose author is the implementer.
     """
-    import subprocess
     action = getattr(args, "action", None)
     if action == "submit":
         return cmd_review_submit(cfg, args)

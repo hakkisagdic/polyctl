@@ -504,7 +504,6 @@ def cmd_init(cfg, args):
     root = cfg["root"]
     name = args.name or os.path.basename(root)
     config_path = os.path.join(root, ".polyctl", "config.json")
-    marker_path = os.path.join(root, PROJECT_MARKER)
 
     # Resolve every project-local decision before creating anything. A failed
     # reviewer probe is a clean refusal, not a half-initialized installation.
