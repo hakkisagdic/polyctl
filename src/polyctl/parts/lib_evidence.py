@@ -25,11 +25,6 @@ _PLATFORM_ALIASES = {
 }
 
 
-def platform_runs_path(root):
-    """Where a project records its platform runs: .polyctl/ledger/platform-runs.jsonl."""
-    return os.path.join(root, PLATFORM_RUNS_FILE)
-
-
 def _platform_text(value, field):
     """One non-empty word a row carries, such as the platform or the run's id."""
     text = str(value if value is not None else "").strip()

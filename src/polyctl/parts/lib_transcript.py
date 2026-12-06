@@ -2728,18 +2728,6 @@ class BoardEdit:
         return True
 
 
-def board_append(root, state, line, by=None, why=None):
-    """Append one item line under an existing `## <state>` heading: one BoardEdit, held and written.
-
-    Append rather than rewrite: the implementing agent edits this same file, and a write that replaced what it
-    wrote between our read and our write would silently drop it. The edit's write refuses that instead
-    (SLICE-LIFECYCLE-2), and records the item's entry in the slice ledger (SLICE-LIFECYCLE).
-    """
-    with BoardEdit(root, hold=True) as edit:
-        edit.append(state, line, by=by, why=why)
-        edit.write()
-
-
 def board_move(root, item_id, state, notes=None, by=None, why=None):
     """Move one item's line under `## <state>` as BoardEdit.move does; False when it is not on the board.
 
