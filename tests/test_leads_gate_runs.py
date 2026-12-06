@@ -7,6 +7,7 @@ gate's shell, alone and what it started ran on; a gates.json polyctl could not r
 and two verifications in one second shared an id.
 """
 import json
+import math
 import os
 import shlex
 import signal
@@ -28,13 +29,26 @@ TREE = ("import subprocess, sys, time\n"
         "time.sleep(120)\n")
 
 
+def _slow():
+    """How many times longer than on a quiet machine a child may take to be born: the load per core, from 1 to 8.
+    POLYCTL_TEST_SLOW, a whole number, forces it by hand."""
+    try:
+        return int(os.environ["POLYCTL_TEST_SLOW"])
+    except (KeyError, ValueError):
+        pass
+    try:
+        return min(8, max(1, math.ceil(os.getloadavg()[0] / (os.cpu_count() or 1))))
+    except (AttributeError, OSError):
+        return 1
+
+
 def _command(argv):
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
 
 
 def _child_of(pidfile):
     """The pid the tree's child wrote, once it has."""
-    for _ in range(100):
+    for _ in range(100 * _slow()):
         if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip():
             return int(open(pidfile, encoding="utf-8").read())
         time.sleep(0.05)
@@ -72,10 +86,10 @@ def test_a_git_query_past_its_timeout_is_stopped_with_what_it_started(tmp_path, 
     # Long enough for the stand-in to start its child on a busy machine: at 2 seconds the landing suite, run beside
     # reviewers and other suites, timed it out before its child was born, and the test failed (TEST-TIMING).
     with pytest.raises(cli._HookResolutionError, match="git query failed"):
-        cli._hook_git(str(tmp_path), "hook", "run", "pre-commit", timeout=10)
+        cli._hook_git(str(tmp_path), "hook", "run", "pre-commit", timeout=10 * _slow())
 
     assert not _still_runs(_child_of(pidfile))
-    assert time.time() - started < 30
+    assert time.time() - started < 30 * _slow()
 
 
 # ---- 2b719363f06576b1: an empty sweep passes on its program's answer, not on a command that never ran -
@@ -181,7 +195,7 @@ def test_a_gate_past_its_timeout_is_stopped_with_the_workers_it_started(project,
     pidfile = str(tmp_path / "worker.pid")
     worker = tmp_path / "suite.py"
     worker.write_text(TREE.format(pidfile=pidfile), encoding="utf-8")
-    _gates(root, {"suite": {"run": _command([sys.executable, str(worker)]), "timeout": 2}})
+    _gates(root, {"suite": {"run": _command([sys.executable, str(worker)]), "timeout": 2 * _slow()}})
 
     assert cli.cmd_verify(project, SimpleNamespace(profile="quick", wait=0)) == 1
 
@@ -209,7 +223,7 @@ def test_a_gate_whose_worker_left_its_process_group_is_stopped_with_it(project, 
     pidfile = str(tmp_path / "worker.pid")
     worker = tmp_path / "suite.py"
     worker.write_text(GROUPED.format(pidfile=pidfile), encoding="utf-8")
-    _gates(root, {"suite": {"run": _command([sys.executable, str(worker)]), "timeout": 2}})
+    _gates(root, {"suite": {"run": _command([sys.executable, str(worker)]), "timeout": 2 * _slow()}})
 
     assert cli.cmd_verify(project, SimpleNamespace(profile="quick", wait=0)) == 1
 
@@ -237,7 +251,7 @@ def test_a_worker_that_left_the_gates_group_and_lost_its_parent_is_stopped_by_it
     pidfile = str(tmp_path / "worker.pid")
     worker = tmp_path / "suite.py"
     worker.write_text(ORPHANED.format(pidfile=pidfile), encoding="utf-8")
-    _gates(root, {"suite": {"run": _command([sys.executable, str(worker)]) + "; sleep 120", "timeout": 3}})
+    _gates(root, {"suite": {"run": _command([sys.executable, str(worker)]) + "; sleep 120", "timeout": 3 * _slow()}})
 
     assert cli.cmd_verify(project, SimpleNamespace(profile="quick", wait=0)) == 1
 
@@ -251,7 +265,7 @@ def test_a_process_table_that_cannot_be_read_during_the_stop_is_said(project, tm
     from polyctl import procs
     root = project["root"]
     monkeypatch.setattr(A, "GATE_LOCK", str(tmp_path / "gate.lock"))
-    _gates(root, {"suite": {"run": _command([sys.executable, "-c", "import time; time.sleep(120)"]), "timeout": 2}})
+    _gates(root, {"suite": {"run": _command([sys.executable, "-c", "import time; time.sleep(120)"]), "timeout": 2 * _slow()}})
 
     def unreadable():
         raise procs.TableUnreadable("no process table here")
