@@ -272,13 +272,20 @@ def _sanitize_text(text, max_len=DETAIL_MAX_LEN):
 
 
 def _opt_str(value, max_len):
-    """Normalize an optional string field to None or a bounded stripped string."""
+    """Collapse whitespace, replace home prefix, redact secret patterns, and cap length."""
     if value is None:
         return None
     text = " ".join(str(value).split())
     if not text:
         return None
-    return text[:max_len]
+    home = _effective_home(os.environ)
+    if home and home != "/":
+        home_prefix = home.rstrip("/")
+        if home_prefix:
+            text = text.replace(home_prefix, "~")
+    text = A.redact(text)
+    text = text[:max_len]
+    return text or None
 
 
 def make_record(

@@ -328,3 +328,124 @@ def test_k6_stdlib_only_python39_syntax_and_packaged_schema(tmp_path, monkeypatc
             names = set(archive.namelist())
             assert "polyctl/skill/SKILL.md" in names
             assert "polyctl/schemas/arsenal-kayit-1.schema.json" in names
+
+
+def _clear_all_arsenal_env(monkeypatch):
+    _clear_record_env(monkeypatch)
+    for key in ("ARSENAL_ITEM", "ARSENAL_LANE", "ARSENAL_RUN", "ARSENAL_SOURCE"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def test_env_vars_are_redacted_and_home_stripped_in_emitted_records(project, tmp_path, monkeypatch, capsys):
+    _clear_all_arsenal_env(monkeypatch)
+    _configure_passing_gate(project)
+    _stage_file(project["root"])
+
+    fake_home = tmp_path / "home_x"
+    fake_home.mkdir()
+    records_dir = tmp_path / "arsenal-records"
+    records_dir.mkdir()
+    fake_token = "sk-" + ("a1b2c3" * 5)
+
+    monkeypatch.setenv("ARSENAL_RECORDS_DIR", str(records_dir))
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("ARSENAL_RUN", fake_token)
+    monkeypatch.setenv("ARSENAL_ITEM", f"{fake_home}/proj")
+    monkeypatch.setenv("ARSENAL_LANE", "  lane-1  ")
+    monkeypatch.setenv("ARSENAL_SOURCE", "ci")
+
+    rc = cli.main(["-C", project["root"], "verify", "-p", "quick"])
+    capsys.readouterr()
+    assert rc == 0
+
+    files = sorted((records_dir / "polyctl").glob("*.jsonl"))
+    assert len(files) == 1
+    lines = [line for line in files[0].read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert fake_token not in lines[0]
+    assert A.redact(fake_token) in lines[0]
+    assert "[redacted]" in lines[0]
+    assert str(fake_home) not in lines[0]
+
+    row = json.loads(lines[0])
+    assert row["kind"] == "verify"
+    assert row["run"] == A.redact(fake_token)
+    assert row["item"] == "~/proj"
+    assert row["lane"] == "lane-1"
+    assert row["source"] == "ci"
+
+    assert cli.main(["records", "validate", str(records_dir)]) == 0
+    capsys.readouterr()
+
+
+def test_unset_arsenal_env_vars_keep_context_fields_null(project, tmp_path, monkeypatch, capsys):
+    _clear_all_arsenal_env(monkeypatch)
+    _configure_passing_gate(project)
+    _stage_file(project["root"])
+
+    records_dir = tmp_path / "arsenal-records"
+    records_dir.mkdir()
+    monkeypatch.setenv("ARSENAL_RECORDS_DIR", str(records_dir))
+
+    rc = cli.main(["-C", project["root"], "verify", "-p", "quick"])
+    capsys.readouterr()
+    assert rc == 0
+
+    files = sorted((records_dir / "polyctl").glob("*.jsonl"))
+    assert len(files) == 1
+    lines = [line for line in files[0].read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 1
+    row = json.loads(lines[0])
+    assert row["item"] is None
+    assert row["lane"] is None
+    assert row["run"] is None
+    assert row["source"] is None
+
+    assert cli.main(["records", "validate", str(records_dir)]) == 0
+    capsys.readouterr()
+
+
+def test_opt_str_sanitizes_before_max_len_and_honors_schema_limits(tmp_path, monkeypatch):
+    fake_home = tmp_path / "home_x"
+    monkeypatch.setenv("HOME", str(fake_home))
+
+    assert records._opt_str(None, 100) is None
+    assert records._opt_str("  \t\n ", 100) is None
+    assert records._opt_str(f"{fake_home}/proj", 200) == "~/proj"
+
+    monkeypatch.setenv("HOME", f"{fake_home}/")
+    assert records._opt_str(f"{fake_home}/proj", 200) == "~/proj"
+
+    prefix = "word/" * 39
+    fake_token = "sk-" + ("x9y8z7" * 5)
+    res = records._opt_str(prefix + fake_token, 200)
+    assert len(res) == 200
+    assert fake_token[:10] not in res
+    assert not res.endswith("...")
+    assert res == (prefix + A.redact(fake_token))[:200]
+
+    long_val = "w " * 120
+    row = records.make_record(
+        "polyctl",
+        "verify",
+        True,
+        item=long_val,
+        lane=long_val,
+        run=long_val,
+        slice=long_val,
+        gate=long_val,
+        source=long_val,
+        quota=long_val,
+    )
+    assert len(row["item"]) <= 200
+    assert len(row["run"]) <= 200
+    for field in ("lane", "slice", "gate", "source", "quota"):
+        assert len(row[field]) <= 100
+    assert records.validate_record(row) == []
+
+
+@pytest.mark.parametrize("name", ["arsenal-records.md", "arsenal-records.tr.md"])
+def test_docs_arsenal_records_lists_context_env_vars(name):
+    text = (ROOT / "docs" / name).read_text(encoding="utf-8")
+    for var in ("ARSENAL_RECORDS_DIR", "ARSENAL_ITEM", "ARSENAL_LANE", "ARSENAL_RUN", "ARSENAL_SOURCE"):
+        assert f"`{var}`" in text, f"{name} missing `{var}`"
