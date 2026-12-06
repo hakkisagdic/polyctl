@@ -231,3 +231,25 @@ def test_plain_projects_keeps_output_and_points_to_global_and_class_sweep(tmp_pa
     assert isinstance(W.load_state(str(new_proj)), dict)
     assert cli.main(["-g", "projects", "list", "--json"]) == 0
     assert set(json.loads(capsys.readouterr().out)) == {"acme-old", "acme-new"}
+
+
+@pytest.mark.parametrize("content", [b"{bad", b"", b"[]"])
+@pytest.mark.parametrize("extra", [[], ["--json"]])
+def test_list_reports_unreadable_registry_and_exits_2(pinned_home, capsys, content, extra):
+    reg = pinned_home / ".polyctl" / "projects.json"
+    reg.parent.mkdir(parents=True)
+    reg.write_bytes(content)
+
+    code = cli.main(["-g", "projects", "list", *extra])
+    captured = capsys.readouterr()
+
+    assert code == 2
+    assert captured.out == ""
+    assert str(reg) in captured.err
+    assert "projects list" in captured.err
+    assert reg.read_bytes() == content
+
+
+def test_list_without_registry_file_still_says_no_projects(pinned_home, capsys):
+    assert cli.main(["-g", "projects", "list"]) == 0
+    assert "No registered projects." in capsys.readouterr().out

@@ -1527,7 +1527,13 @@ def _cmd_watchdog(cfg, args):
 def _cmd_global_projects(args):
     subcmd = getattr(args, "projects_cmd", None) or "list"
     if subcmd == "list":
-        rows = A.project_registry()
+        path = A.project_registry_path()
+        try:
+            data = A._load_registry_raw(path)
+        except (ValueError, OSError) as exc:
+            print(f"polyctl projects list: {path}: {exc}", file=sys.stderr)
+            return 2
+        rows = {k: r for k, r in data.items() if isinstance(r, dict) and r.get("root")}
         if getattr(args, "json", False):
             print(json.dumps({k: rows[k] for k in sorted(rows)}, ensure_ascii=False, indent=2))
             return 0
