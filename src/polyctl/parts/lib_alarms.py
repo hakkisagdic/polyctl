@@ -644,7 +644,6 @@ def forget_project(root):
 
 REGISTRY_STATES = ("active", "archived", "done")
 REGISTRY_INSTALLS = ("managed", "standalone")
-REGISTRY_OPTIONAL_FIELDS = ("state", "tier", "managed", "install", "mode", "seen")
 
 
 def _registry_actor():
@@ -927,9 +926,6 @@ def expire_alarms(project, now=None, quiet_for=None):
     if done:
         save_alarms(d)
     return done
-
-
-RETIRED_HEARTBEAT_AGE = settings.default("heartbeat.retired_days") * 86400
 
 
 def stale_siblings(root, max_age=900):
@@ -1571,7 +1567,6 @@ def recently_deferred(root, kind, within=3600):
 
 WAIVER_CHAIN = "polyctl-waiver-row-v1"
 WAIVER_HOURS_DEFAULT = settings.default("waivers.default_hours")
-WAIVER_HOURS_MAX = settings.default("waivers.max_hours")
 
 
 def waivers_path(root):
