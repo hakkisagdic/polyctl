@@ -47,6 +47,46 @@ def test_macos_answers_zombie_and_group_cpu_without_ps(monkeypatch):
         child.wait()
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="the libproc backend is macOS's")
+def test_macos_zombie_is_false_for_a_pid_that_no_longer_exists(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(procs, "_run", lambda argv: procs._Unanswered(f"{argv[0]} could not be started"))
+    monkeypatch.setattr(procs, "_NATIVE", procs._backend())     # restored after the test
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    assert procs._backend().zombie(child.pid) is False
+
+
+class _FakeLibc:
+    """Stands in for libc: sysctl reports `size` bytes and puts `stat` at the P_STAT offset of the buffer."""
+
+    def __init__(self, size, stat=0):
+        self.size, self.stat = size, stat
+
+    def sysctl(self, mib, namelen, buf, szref, new, newlen):
+        import ctypes
+        ctypes.memset(buf, 0, ctypes.sizeof(buf))
+        buf[procs._Darwin.P_STAT] = bytes([self.stat])
+        szref._obj.value = self.size
+        return 0
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the libproc backend is macOS's")
+def test_macos_zombie_reads_the_state_byte_only_when_the_size_covers_it(monkeypatch):
+    monkeypatch.setattr(procs, "_run", lambda argv: procs._Unanswered(f"{argv[0]} could not be started"))
+    backend = procs._backend()
+    monkeypatch.setattr(procs, "_NATIVE", backend)              # restored after the test
+    p_stat = backend.P_STAT
+    me = os.getpid()
+    for size in (p_stat, p_stat - 1, 1):
+        monkeypatch.setattr(backend, "libc", _FakeLibc(size, 5))
+        assert backend.zombie(me) is None
+    monkeypatch.setattr(backend, "libc", _FakeLibc(p_stat + 1, backend.SZOMB))
+    assert backend.zombie(me) is True
+    monkeypatch.setattr(backend, "libc", _FakeLibc(p_stat + 1, 2))
+    assert backend.zombie(me) is False
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows keeps no zombie processes")
 def test_a_process_that_exited_and_was_not_reaped_is_not_alive():
     import subprocess
