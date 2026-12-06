@@ -68,6 +68,8 @@ Makine olay günlüğü `~/.polyctl/events.jsonl` ve proje defterleri (`.polyctl
 
 ## Tek çağırma biçimi
 
+> **Not:** Bu üç alt komut Arsenal ekosistemi sözleşmesidir. `polyctl`'de bugün yalnız `polyctl mcp` vardır; `where --json` ve `doctor --json` henüz uygulanmadı.
+
 Arsenal ekosistemindeki her araç otomasyon ve sağlık denetimi için aynı üç alt komutu sunar:
 
 - `<araç> doctor --json` — aracın kurulumunu, yapılandırmasını ve bağımlılıklarını JSON olarak raporlar.

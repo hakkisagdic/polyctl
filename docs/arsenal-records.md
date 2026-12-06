@@ -68,6 +68,8 @@ The machine event log `~/.polyctl/events.jsonl` and the project ledgers (`.polyc
 
 ## Single invocation form
 
+> **Note:** These three subcommands are the Arsenal ecosystem contract. In `polyctl` today only `polyctl mcp` is available; `where --json` and `doctor --json` are not yet implemented.
+
 Every tool in the Arsenal ecosystem offers the same three subcommands for automation and health checks:
 
 - `<tool> doctor --json` — reports the tool's installation, configuration and dependencies as JSON.

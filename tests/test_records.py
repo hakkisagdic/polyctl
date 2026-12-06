@@ -259,11 +259,13 @@ def test_k4_records_tail_filters_and_json_output(tmp_path, monkeypatch, capsys):
     assert "keysmith" in out_human.out
 
 
-@pytest.mark.parametrize("name, placeholder, other", [
-    ("arsenal-records.md", "<tool>", "arsenal-records.tr.md"),
-    ("arsenal-records.tr.md", "<araç>", "arsenal-records.md"),
+@pytest.mark.parametrize("name, placeholder, other, section_heading, not_impl_note", [
+    ("arsenal-records.md", "<tool>", "arsenal-records.tr.md", "## Single invocation form", "not yet implemented"),
+    ("arsenal-records.tr.md", "<araç>", "arsenal-records.md", "## Tek çağırma biçimi", "henüz uygulanmadı"),
 ])
-def test_k5_docs_arsenal_records_contains_glossary_and_storage_contract(name, placeholder, other):
+def test_k5_docs_arsenal_records_contains_glossary_and_storage_contract(
+    name, placeholder, other, section_heading, not_impl_note
+):
     doc_path = ROOT / "docs" / name
     assert doc_path.is_file()
     text = doc_path.read_text(encoding="utf-8")
@@ -278,6 +280,23 @@ def test_k5_docs_arsenal_records_contains_glossary_and_storage_contract(name, pl
     assert f"{placeholder} where --json" in text
     assert f"{placeholder} mcp" in text
     assert f"]({other})" in text, f"{name} does not link its other language"
+    assert section_heading in text, f"{name} missing {section_heading}"
+    section = text.split(section_heading, 1)[1].split("\n## ", 1)[0]
+    assert not_impl_note in section, f"{name} {section_heading} missing {not_impl_note!r}"
+    assert "where --json" in section
+    assert "doctor --json" in section
+
+
+@pytest.mark.parametrize("argv", [
+    ["where"],
+    ["doctor", "--json"],
+])
+def test_k5_unimplemented_contract_commands_rejected_by_cli(argv, capsys):
+    """Guard the doc note: when `where` or `doctor --json` is implemented, update docs/arsenal-records*.md."""
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(argv)
+    capsys.readouterr()
+    assert excinfo.value.code == 2
 
 
 def test_k6_stdlib_only_python39_syntax_and_packaged_schema(tmp_path, monkeypatch):
