@@ -1,7 +1,10 @@
 """Mail providers send through saved settings; malformed provider names disable sending (TRIAGE-2-LOW)."""
 import json
 import os
+import socket
+import ssl
 import stat
+from collections import deque
 from types import SimpleNamespace
 
 import pytest
@@ -131,3 +134,111 @@ def test_a_non_string_provider_disables_email(conf, provider):
 
     assert email.config() is None
     assert email.send("red", "the queue is empty") is False
+
+
+class _FakeSmtpSocket:
+    def __init__(self):
+        self._replies = deque([b"220 relay.example.test ESMTP\r\n"])
+        self._in_data = False
+        self._data_buf = b""
+
+    def makefile(self, mode="rb"):
+        replies = self._replies
+
+        class _Reader:
+            def readline(self, size=-1):
+                return replies.popleft() if replies else b""
+
+            def close(self):
+                pass
+
+        return _Reader()
+
+    def sendall(self, data):
+        if self._in_data:
+            self._data_buf += data
+            if self._data_buf.endswith(b"\r\n.\r\n"):
+                self._in_data = False
+                self._data_buf = b""
+                self._replies.append(b"250 OK\r\n")
+            return
+        if not data:
+            return
+        cmd = data.split(None, 1)[0].upper()
+        if cmd in (b"EHLO", b"HELO"):
+            self._replies.append(b"250-relay.example.test\r\n")
+            self._replies.append(b"250 STARTTLS\r\n")
+        elif cmd == b"STARTTLS":
+            self._replies.append(b"220 Ready\r\n")
+        elif cmd == b"DATA":
+            self._in_data = True
+            self._replies.append(b"354 Go ahead\r\n")
+        elif cmd == b"QUIT":
+            self._replies.append(b"221 Bye\r\n")
+        else:
+            self._replies.append(b"250 OK\r\n")
+
+    def close(self):
+        pass
+
+
+def _capture_smtp_tls(monkeypatch):
+    connected = []
+    wrapped = []
+
+    def fake_create_connection(address, timeout=None, source_address=None):
+        connected.append(address)
+        return _FakeSmtpSocket()
+
+    def fake_wrap_socket(self, sock, server_hostname=None, **kwargs):
+        wrapped.append((server_hostname, self.check_hostname, self.verify_mode))
+        return sock
+
+    monkeypatch.setattr(socket, "create_connection", fake_create_connection)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", fake_wrap_socket)
+    return connected, wrapped
+
+
+def test_smtp_starttls_uses_tls_server_name_for_certificate_check(monkeypatch):
+    connected, wrapped = _capture_smtp_tls(monkeypatch)
+    cfg = {
+        "host": "127.0.0.1",
+        "port": 2587,
+        "tls": "starttls",
+        "tls_server_name": "relay.example.test",
+        "to": "a@example.test",
+    }
+
+    assert email.Smtp().send(cfg, "red", "body", "polyctl") is True
+    assert connected == [("127.0.0.1", 2587)]
+    assert wrapped == [("relay.example.test", True, ssl.CERT_REQUIRED)]
+
+
+def test_smtp_implicit_tls_uses_tls_server_name_for_certificate_check(monkeypatch):
+    connected, wrapped = _capture_smtp_tls(monkeypatch)
+    cfg = {
+        "host": "127.0.0.1",
+        "port": 2587,
+        "tls": "implicit",
+        "tls_server_name": "relay.example.test",
+        "to": "a@example.test",
+    }
+
+    assert email.Smtp().send(cfg, "red", "body", "polyctl") is True
+    assert connected == [("127.0.0.1", 2587)]
+    assert wrapped == [("relay.example.test", True, ssl.CERT_REQUIRED)]
+
+
+@pytest.mark.parametrize("tls", ("starttls", "implicit"))
+def test_smtp_without_tls_server_name_checks_host(monkeypatch, tls):
+    connected, wrapped = _capture_smtp_tls(monkeypatch)
+    cfg = {
+        "host": "smtp.example.test",
+        "port": 2587,
+        "tls": tls,
+        "to": "a@example.test",
+    }
+
+    assert email.Smtp().send(cfg, "red", "body", "polyctl") is True
+    assert connected == [("smtp.example.test", 2587)]
+    assert wrapped == [("smtp.example.test", True, ssl.CERT_REQUIRED)]

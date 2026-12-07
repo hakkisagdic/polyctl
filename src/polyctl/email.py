@@ -111,6 +111,9 @@ class Smtp:
     Either TLS verifies the server's certificate and that it names the host. smtplib's own
     context for both verifies neither, and implicit TLS took it: whoever answered for the
     host in between was handed the account's password (TRIAGE-HIGHS).
+
+    `tls_server_name` names the certificate to expect when `host` is a local tunnel;
+    verification stays on.
     """
     name = "smtp"
     required = ("host", "to")
@@ -127,10 +130,23 @@ class Smtp:
         tls = c.get("tls") or "starttls"
         port = int(c.get("port") or (465 if tls == "implicit" else 587))
         verified = ssl.create_default_context()
+        tls_server_name = (c.get("tls_server_name") or "").strip()
+
+        def _connect(cls):
+            if not (tls_server_name and isinstance(cls, type) and issubclass(cls, smtplib.SMTP)):
+                return cls
+
+            class _Named(cls):
+                def _get_socket(self, host, port, timeout):
+                    self._host = tls_server_name
+                    return super()._get_socket(host, port, timeout)
+
+            return _Named
+
         if tls == "implicit":
-            server = (opener or smtplib.SMTP_SSL)(c["host"], port, timeout=20, context=verified)
+            server = _connect(opener or smtplib.SMTP_SSL)(c["host"], port, timeout=20, context=verified)
         else:
-            server = (opener or smtplib.SMTP)(c["host"], port, timeout=20)
+            server = _connect(opener or smtplib.SMTP)(c["host"], port, timeout=20)
         with server:
             if tls == "starttls":
                 server.starttls(context=verified)
