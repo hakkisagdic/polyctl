@@ -37,3 +37,45 @@ def test_a_slack_app_level_token_is_redacted():
 
     assert A.scan_evidence(token)[1] == ["slack-token"]
     assert token not in A.redact(f"log {token}")
+
+
+OPENAI_KEY = "s" + "k-proj-" + "aB3dE5fG7h" * 3
+ANTHROPIC_KEY = "s" + "k-ant-" + "api03-" + "qR7sT9uV1w" * 3
+SHORT_SK = "s" + "k-" + "aB3d" * 4
+
+
+def test_sk_inside_a_word_such_as_a_task_path_is_left_as_it_is():
+    path = "/w/archon/task-fab-kit-96e8c3f8-12f5-4f5f-ba1e-09d536889cf1/.venv/bin/python"
+
+    assert A.scan_evidence(path) == (path, [])
+    assert A.redact("task-fab-kit-96e8c3f8") == "task-fab-kit-96e8c3f8"
+
+
+@pytest.mark.parametrize("rule,key", [
+    ("openai-key", OPENAI_KEY),
+    ("anthropic-key", ANTHROPIC_KEY),
+])
+@pytest.mark.parametrize("template", [
+    "{key}",
+    " {key}",
+    "OPENAI_API_KEY={key}",
+    '"{key}"',
+    "/{key}",
+])
+def test_sk_keys_still_redact_after_non_word_boundaries(rule, key, template):
+    out, hits = A.scan_evidence(template.format(key=key))
+
+    assert key not in out
+    assert out == template.format(key=f"[redacted:{rule}]")
+    assert hits == [rule]
+
+
+@pytest.mark.parametrize("template", [
+    "{key}",
+    " {key}",
+    "OPENAI_API_KEY={key}",
+    '"{key}"',
+    "/{key}",
+])
+def test_redact_masks_sk_key_after_non_word_boundaries(template):
+    assert A.redact(template.format(key=SHORT_SK)) == template.format(key="[redacted]")

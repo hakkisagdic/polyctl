@@ -793,7 +793,7 @@ def notice_recently_recorded(root, key, window):
 
 
 SECRET_PATTERNS = (
-    r"sk-[A-Za-z0-9_-]{16,}",
+    r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}",
     r"gh[pousr]_[A-Za-z0-9]{20,}",
     r"(?:xox[abprs]|xapp)-[A-Za-z0-9-]{10,}",
     r"AKIA[0-9A-Z]{16}",
@@ -808,8 +808,8 @@ SECRET_PATTERNS = (
 # none of them, which is why the generic long-token rule `redact` uses is not here.
 EVIDENCE_RULES = (
     ("private-key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
-    ("anthropic-key", r"sk-ant-[A-Za-z0-9_-]{16,}"),
-    ("openai-key", r"sk-(?:proj-)?[A-Za-z0-9_-]{20,}"),
+    ("anthropic-key", r"(?<![A-Za-z0-9_])sk-ant-[A-Za-z0-9_-]{16,}"),
+    ("openai-key", r"(?<![A-Za-z0-9_])sk-(?:proj-)?[A-Za-z0-9_-]{20,}"),
     ("github-token", r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"),
     # Slack's app-level tokens begin `xapp-` (EVIDENCE-SCAN-2).
     ("slack-token", r"(?:xox[abprs]|xapp)-[A-Za-z0-9-]{10,}"),
