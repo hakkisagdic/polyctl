@@ -263,3 +263,62 @@ def test_a_parent_the_platform_does_not_give_is_said_before_the_holder_is_waited
     assert f"cannot tell whether pid {other_process} started this run" in out
     assert f"this platform did not say which process started pid {os.getppid()}" in out
     assert clock.slept >= 30 and "still busy; not starting a second suite" in out
+
+
+def _two_gates(root, first, second):
+    """A quick profile of two gates whose `serialise` keys are given (None leaves the key out)."""
+    argv = [sys.executable, "-c", "print('gate ok')"]
+    command = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+    gates = {}
+    for name, value in (("one", first), ("two", second)):
+        gates[name] = {"run": command, "expect": "exit_zero", "timeout": 60}
+        if value is not None:
+            gates[name]["serialise"] = value
+    spec = {"gates": gates, "profiles": {"quick": ["one", "two"]}, "default_profile": "quick"}
+    with open(os.path.join(root, ".polyctl", "gates.json"), "w", encoding="utf-8") as fh:
+        json.dump(spec, fh)
+
+
+def test_verify_of_light_gates_runs_beside_a_suite_and_records_that_it_held_no_lock(project, lock, clock,
+                                                                                    other_process, tmp_path, capsys):
+    root = project["root"]
+    _two_gates(root, False, False)
+    _held(lock, str(tmp_path / "other-project"), other_process)
+
+    assert cli.cmd_verify(project, SimpleNamespace(profile="quick", wait=60)) == 0
+
+    assert "waiting up to" not in capsys.readouterr().out and clock.slept == 0
+    assert A.latest_verification(root)["machine_lock"] is False
+    assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == other_process
+
+
+def test_verify_with_one_gate_without_the_key_still_waits_for_the_lock(project, lock, clock, other_process, tmp_path,
+                                                                       capsys):
+    root = project["root"]
+    _two_gates(root, False, None)
+    _held(lock, str(tmp_path / "other-project"), other_process)
+
+    assert cli.cmd_verify(project, SimpleNamespace(profile="quick", wait=60)) == 2
+
+    assert "waiting up to" in capsys.readouterr().out and clock.slept >= 60
+    assert A.latest_verification(root) is None
+
+
+def test_verify_takes_the_lock_and_records_it_for_a_serialised_gate(project, lock):
+    root = project["root"]
+    _two_gates(root, False, True)
+
+    assert cli.cmd_verify(project, SimpleNamespace(profile="quick", wait=0)) == 0
+
+    assert A.latest_verification(root)["machine_lock"] is True
+
+
+def test_a_serialise_that_is_not_true_or_false_stops_verify_before_anything_runs(project, lock, capsys):
+    root = project["root"]
+    _two_gates(root, "no", False)
+
+    assert cli.cmd_verify(project, SimpleNamespace(profile="quick", wait=0)) == 2
+
+    out = capsys.readouterr().out
+    assert "no usable .polyctl/gates.json" in out and "serialise is not true or false" in out
+    assert A.latest_verification(root) is None

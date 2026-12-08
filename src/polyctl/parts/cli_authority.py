@@ -261,12 +261,32 @@ def _gate_shape_problem(g):
             return "its summary is not a valid regex; use named pass and fail groups"
         if not {"pass", "fail"} <= set(groups):
             return "its summary must have both named pass and fail groups"
+    if g.get("serialise") is not None and not isinstance(g["serialise"], bool):
+        return "its serialise is not true or false"
     min_tests = g.get("min_tests")
     # A whole number of tests or nothing: `[]` and `""` read as zero and the gate passed without its floor, and
     # 1e309 read as infinity, which no int holds (LEADS-GATE).
     if min_tests is not None and (isinstance(min_tests, bool) or not isinstance(min_tests, int) or min_tests < 0):
         return "its min_tests is not a whole number of tests"
     return None
+
+
+def _gates_are_light(spec, names):
+    """Whether every gate in `names` is marked `"serialise": false`; a gate with no key counts as serialised."""
+    gates = spec.get("gates") if isinstance(spec, dict) else None
+    return bool(names) and isinstance(gates, dict) and all(
+        isinstance(gates.get(name), dict) and gates[name].get("serialise") is False for name in names)
+
+
+def _take_lock_for_gates(cfg, wait, spec, names):
+    """(release, held): the machine gate lock for these gates, or no lock at all when every one is light.
+
+    release is None when the lock stayed busy. held is whether the run holds the machine lock (a run under its
+    own holder's lock counts as holding it)."""
+    if _gates_are_light(spec, names):
+        return (lambda: None), False
+    release = _take_gate_lock(cfg, wait)
+    return release, release is not None
 
 
 def _take_gate_lock(cfg, wait):
@@ -387,9 +407,10 @@ def cmd_merge_check(cfg, args):
         print(f"unknown profile {profile}; have: {', '.join(profiles)}")
         return 2
     row.update(profile=profile, gates_digest=A.gate_definitions_digest_of(spec, profile))
-    release = _take_gate_lock(cfg, args.wait)
+    release, holds_lock = _take_lock_for_gates(cfg, args.wait, spec, names)
     if release is None:
         return 2
+    row["machine_lock"] = holds_lock
     scratch = tempfile.mkdtemp(prefix="polyctl-merge-check-")
     result_dir = os.path.join(scratch, "result")
     links, results, ok = [], [], True
@@ -501,7 +522,7 @@ def _rerun_waived_gates(cfg, root, item, wait=None):
         if outside:
             return False, [], f"gate {', '.join(outside)} is not in profile {profile}"
     lock_wait = S.get(cfg, "gates.default_timeout") if wait is None else wait
-    release = _take_gate_lock(cfg, lock_wait)
+    release, _ = _take_lock_for_gates(cfg, lock_wait, spec, names)
     if release is None:
         return False, names, "machine gate lock stayed busy"
     scratch = tempfile.mkdtemp(prefix="polyctl-catchup-gates-")
@@ -612,7 +633,7 @@ def _cmd_verify_bare(cfg, args):
     # Isolation is judged by the paths these gates read, from this reading of the file: read again after the
     # wait for the lock, inputs narrowed meanwhile and put back after the run hid a file a gate read (TRIAGE-HIGHS).
     inputs = A.gate_inputs_of(spec)
-    release = _take_gate_lock(cfg, args.wait)
+    release, holds_lock = _take_lock_for_gates(cfg, args.wait, spec, names)
     if release is None:
         return 2
 
@@ -700,6 +721,7 @@ def _cmd_verify_bare(cfg, args):
     revs = A.reviews(root, cfg["reviews"], limit=1)
     rec = {"id": _verification_id(root), "at": datetime.now().isoformat(timespec="seconds"),
            "schema": 2, "profile": profile, "gates_digest": gates_digest, "work_profile": work_profile,
+           "machine_lock": holds_lock,
            "by": "polyctl verify", "passed": ok,
            "gates": results, "plan_drift": drift,
            "candidate": candidate_before,

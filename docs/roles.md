@@ -344,7 +344,9 @@ So separate the work by weight, not only by role:
 
 The lanes stay light and parallel; a single actor merges and runs the expensive
 gates once, on a machine it is not fighting for. `polyctl verify` is that actor's
-instrument — it already serialises the `full` profile for this reason.
+instrument — it already serialises the `full` profile for this reason. A gate marked
+`"serialise": false` in `.polyctl/gates.json` runs without the machine lock; a run whose gates are all
+marked so does not wait for it, and any other gate (`true`, or no key) takes the lock first.
 
 The rule generalises past tests. Anything that saturates a shared resource — a
 database restore, a Docker image build, an integration environment — is a

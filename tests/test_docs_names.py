@@ -63,7 +63,8 @@ UNKNOWN, HOME = "\x00", "\x01"      # a piece the code computes, and the home di
 # passes on no output; any other value leaves the verdict to the exit code, and `polyctl init`
 # writes that value as exit_zero. A summary is a regex with pass and fail groups (lib.gate_counts).
 GATES_FILE = ("gates", "profiles", "default_profile")
-GATE = {"run": str, "expect": str, "timeout": (int, float), "summary": str, "min_tests": int, "inputs": list}
+GATE = {"run": str, "expect": str, "timeout": (int, float), "summary": str, "min_tests": int, "inputs": list,
+        "serialise": bool}
 EXPECT = ("exit_zero", "empty")
 
 Finding = collections.namedtuple("Finding", "document line kind text")
@@ -514,7 +515,7 @@ def _gates_problems(spec):
         for field, value in gate.items():
             if field not in GATE:
                 problems.append(f"gate {name}: polyctl reads no {field!r}")
-            elif isinstance(value, bool) or not isinstance(value, GATE[field]):
+            elif not isinstance(value, GATE[field]) or (isinstance(value, bool) and GATE[field] is not bool):
                 problems.append(f"gate {name}: {field} is {value!r}, which polyctl cannot use there")
             elif field == "expect" and value not in EXPECT:
                 problems.append(f"gate {name}: polyctl tells only {' and '.join(EXPECT)} apart, not {value!r}")
@@ -880,7 +881,6 @@ def test_the_reading_sees_tools_paths_trees_shown_files_settings_and_markers(tmp
         "docs/sample.md:15: .polyctl/config.json: polyctl reads .polyctl/config.json as JSON, and this block is yaml",
         "docs/sample.md:20: .polyctl/gates.yml: polyctl reads .polyctl/gates.json, as JSON, and no .polyctl/gates.yml",
         "docs/sample.md:27: .polyctl/gates.json: gate full: timeout is '30m', which polyctl cannot use there",
-        "docs/sample.md:27: .polyctl/gates.json: gate full: polyctl reads no 'serialise'",
         "docs/sample.md:27: .polyctl/gates.json: gate full: polyctl tells only exit_zero and empty apart, not 'all_pass'",
         "docs/sample.md:27: .polyctl/gates.json: profile full is not a list of declared gates",
         "docs/sample.md:27: .polyctl/gates.json: `polyctl verify` without --profile runs 'quick', and no profile has that name",
