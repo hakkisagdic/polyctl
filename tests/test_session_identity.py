@@ -11,6 +11,7 @@ sessions pinned their ids, so none of it showed.
 These run on synthetic stores in a temporary home: the session store each adapter declares, written
 as the harness writes it, and the watchdog's own cycle over it.
 """
+import hashlib
 import json
 import os
 import re
@@ -49,10 +50,15 @@ def _stamp(age):
     return datetime.fromtimestamp(time.time() - age, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-def _kiro_session(workspace, session, age, folder="ws-1"):
+def kiro_workspace_dir(path):
+    """The directory name Kiro's workspace-meta store files `path`'s sessions under (sha256-16)."""
+    return hashlib.sha256(os.fspath(path).encode("utf-8")).hexdigest()[:16]
+
+
+def _kiro_session(workspace, session, age, folder=None):
     """A Kiro session of `workspace` in the store its adapter declares; its transcript's path."""
     store = A.load_adapter("kiro")["sessions"]
-    directory = os.path.join(A._home_path(store["dir"]), folder, session)
+    directory = os.path.join(A._home_path(store["dir"]), folder or kiro_workspace_dir(workspace), session)
     os.makedirs(directory)
     with open(os.path.join(directory, store["meta"]), "w", encoding="utf-8") as fh:
         json.dump({store["workspaces"]: [workspace], "title": session, "status": "idle"}, fh)
@@ -127,7 +133,7 @@ def test_a_kiro_profile_resolves_auto_to_the_workspaces_newest_session_and_statu
     assert ".polyctl/sessions.json" in open(os.path.join(root, ".gitignore"), encoding="utf-8").read().split("\n")
     _kiro_session(root, "s-earlier", 3600)
     current = _kiro_session(root, "s-current", 900)
-    _kiro_session(str(tmp_path / "another-project"), "s-elsewhere", 5, folder="ws-2")
+    _kiro_session(str(tmp_path / "another-project"), "s-elsewhere", 5)
 
     cfg = A.load_config(root)
 

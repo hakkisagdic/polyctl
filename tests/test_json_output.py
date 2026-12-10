@@ -468,7 +468,7 @@ def test_without_an_implementer_the_document_names_the_workspaces_to_point_at(pr
     for n in range(6):
         place = tmp_path / f"acme-{n}"
         place.mkdir()
-        _kiro_session(str(place), f"s{n}", 60 * (n + 1), folder=f"ws-{n}")
+        _kiro_session(str(place), f"s{n}", 60 * (n + 1))
         places.append(str(place))
     _in_colour(monkeypatch)
 

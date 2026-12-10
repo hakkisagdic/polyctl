@@ -2,12 +2,14 @@ import json
 import os
 
 from polyctl import lib as A
+from tests.test_session_identity import kiro_workspace_dir
 
 
 def test_the_implementers_session_is_found_through_the_store_its_adapter_declares(project):
     root = project["root"]
     store = A.load_adapter("kiro")["sessions"]
-    session = os.path.join(A._home_path(store["dir"]), "ws-1", "s-9")
+    workspace_hash = kiro_workspace_dir(root)
+    session = os.path.join(A._home_path(store["dir"]), workspace_hash, "s-9")
     os.makedirs(session)
     with open(os.path.join(session, store["meta"]), "w", encoding="utf-8") as fh:
         json.dump({store["workspaces"]: [root], "title": "the slice", "status": "idle"}, fh)
@@ -15,9 +17,9 @@ def test_the_implementers_session_is_found_through_the_store_its_adapter_declare
 
     found = A.discover_session(root)
 
-    assert (found["adapter"], found["session"], found["workspace_hash"]) == ("kiro", "s-9", "ws-1")
+    assert (found["adapter"], found["session"], found["workspace_hash"]) == ("kiro", "s-9", workspace_hash)
     assert A.all_workspaces()[0]["title"] == "the slice"
-    cfg = dict(project, implementer={"adapter": "kiro", "session": "s-9", "workspace_hash": "ws-1"})
+    cfg = dict(project, implementer={"adapter": "kiro", "session": "s-9", "workspace_hash": workspace_hash})
     assert A.session_paths(cfg) == (os.path.join(session, store["transcript"]), os.path.join(session, store["meta"]))
     assert A.session_paths(dict(project, implementer={"adapter": "trae", "session": "s-9"})) == (None, None)
 
