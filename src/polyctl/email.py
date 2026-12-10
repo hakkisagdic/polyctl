@@ -23,6 +23,9 @@ UTF8 = "utf-8"    # every text file polyctl writes or reads; Windows would other
 CONF = os.path.join(A.HOME, ".polyctl", "email.json")
 ENDPOINT = "https://formsubmit.co/ajax/{token}"
 USER_AGENT = "curl/8.7.1"
+_VALID_TLS = frozenset({"starttls", "implicit", "none"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_TLS_NOTICE_SEEN = set()
 
 
 def config():
@@ -118,16 +121,39 @@ class Smtp:
     name = "smtp"
     required = ("host", "to")
 
+    @staticmethod
+    def _normalize_tls(value):
+        """Normalise an SMTP `tls` value; returns None for anything unrecognised."""
+        if value is None or value == "":
+            return "starttls"
+        if not isinstance(value, str):
+            return None
+        tls = value.strip().lower()
+        return tls if tls in _VALID_TLS else None
+
+    @staticmethod
+    def _is_loopback(host):
+        if not isinstance(host, str):
+            return False
+        name = host.strip().lower()
+        if name.startswith("[") and name.endswith("]"):
+            name = name[1:-1]
+        return name in _LOOPBACK_HOSTS
+
     def send(self, c, subject, body, project, opener=None):
         import smtplib
         import ssl
         from email.message import EmailMessage
+        tls = self._normalize_tls(c.get("tls"))
+        if tls is None:
+            return False
+        if tls == "none" and c.get("user") and not self._is_loopback(c.get("host")):
+            return False
         message = EmailMessage()
         message["Subject"] = f"[polyctl/{project}] {subject}"
         message["From"] = c.get("from") or c["to"]
         message["To"] = c["to"]
         message.set_content(body)
-        tls = c.get("tls") or "starttls"
         port = int(c.get("port") or (465 if tls == "implicit" else 587))
         verified = ssl.create_default_context()
         tls_server_name = (c.get("tls_server_name") or "").strip()
@@ -164,6 +190,15 @@ def send(subject, body, root=None, opener=None):
     """Deliver one mail. Returns True on an accepted relay, False otherwise; never raises."""
     c = config()
     if not c:
+        return False
+    if c["provider"] == "smtp" and Smtp._normalize_tls(c.get("tls")) is None:
+        if root:
+            seen_key = (os.path.abspath(str(root)), repr(c.get("tls")))
+            if seen_key not in _TLS_NOTICE_SEEN:
+                _TLS_NOTICE_SEEN.add(seen_key)
+                A.record_notice(root, "mail: tls value not recognised",
+                                "expected one of: starttls, implicit, none",
+                                sent=False, key="mail:tls")
         return False
     project = (A.project_key(root) if root else "polyctl")
     try:
