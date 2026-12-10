@@ -22,6 +22,10 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 - Top-level `-g`/`--global` routes `polyctl -g config list|get|set|unset` through the same machine settings path and file as `--machine` (`~/.polyctl/settings.json`, with `--machine` unchanged), is accepted as a no-op by `events`, `fleet`, `room`, `recall` and `digest`, and is refused with a one-line explanation on every per-project gate, ledger or person command (part of GLOBAL-FLAG-1).
 - When `catchup.every_hours` is above 0 and a review or gates waiver is open, the watchdog starts one detached `polyctl catchup --limit` (`catchup.limit`) that spends the reviewer's quota. The default `0` starts none, and a person runs `polyctl catchup` as before. Exit 1 tells a person once (`catchup-failed`, six hours); exit 3 waits out the interval ([watchdog](docs/watchdog.md), [configuration](docs/configuration.md)).
 
+### Fixes
+
+- Liveness checks (`_pid_alive`, `_command_state`, `helper_register`, and the watchdog's `_pid_exists`) treat `PermissionError` (`EPERM`) from signal-0 probes as a running process rather than dead (FAB-3426).
+
 ### Security
 
 - `polyctl_inbox` and `polyctl_ack` keep the mailbox inside the project: a `mailbox` that is absolute, names the project root itself, or resolves outside is refused, a symlink directory is kept only when its real path stays inside, and a mail entry that is a symlink or not a regular file (such as a FIFO or directory) is not read, ingested, or removed; `polyctl_report` and the mailbox list on `polyctl_status` use that same boundary and regular-file rule ([mcp](docs/mcp.md)).

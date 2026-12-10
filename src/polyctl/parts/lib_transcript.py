@@ -3474,6 +3474,10 @@ def _pid_alive(pid):
             return True
     try:
         os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
     except OSError:
         return False
     # A zombie answers the probe and does nothing: it has exited, only its pid is left.

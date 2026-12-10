@@ -1068,14 +1068,19 @@ def helper_register(root, pid, what):
     start = _process_start(pid, refresh=True)
 
     def change(d):
-        # Dead, reused or unprovable entries go here, under the lock, never on a read.
+        # Dead or reused entries go here, under the lock, never on a read.
         for key in list(d):
             recorded = d.get(key) if isinstance(d.get(key), dict) else {}
             try:
-                current = _process_start(int(key))
+                entry_pid = int(key)
             except (TypeError, ValueError):
-                current = None
-            if current is None or current != recorded.get("start"):
+                d.pop(key, None)
+                continue
+            current = _process_start(entry_pid)
+            if current is None:
+                if not _pid_alive(entry_pid):
+                    d.pop(key, None)
+            elif current != recorded.get("start"):
                 d.pop(key, None)
         d[str(pid)] = {"what": what, "at": int(time.time()), "start": start}
 

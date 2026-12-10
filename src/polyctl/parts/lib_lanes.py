@@ -236,6 +236,10 @@ def _command_state(command):
         return "gone"
     try:
         os.killpg(pid, 0)
+    except ProcessLookupError:
+        return "gone"
+    except PermissionError:
+        return "unknown"
     except OSError:
         return "gone"
     return "unknown"
