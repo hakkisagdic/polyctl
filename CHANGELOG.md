@@ -19,6 +19,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ### Behaviour changes
 
+- The API reviewer can read its key from a file: a `review.api_providers` entry may end in `file:<path>` instead of a variable name (and `polyctl-api-review --key-file PATH` does the same for a UHP default URL), read when the key is sent and refused unless it is a regular file of the current user with no group or other permissions and at most 4,096 bytes (FAB-3556) ([adapters.md](docs/adapters.md))
 - Top-level `-g`/`--global` routes `polyctl -g config list|get|set|unset` through the same machine settings path and file as `--machine` (`~/.polyctl/settings.json`, with `--machine` unchanged), is accepted as a no-op by `events`, `fleet`, `room`, `recall` and `digest`, and is refused with a one-line explanation on every per-project gate, ledger or person command (part of GLOBAL-FLAG-1).
 - When `catchup.every_hours` is above 0 and a review or gates waiver is open, the watchdog starts one detached `polyctl catchup --limit` (`catchup.limit`) that spends the reviewer's quota. The default `0` starts none, and a person runs `polyctl catchup` as before. Exit 1 tells a person once (`catchup-failed`, six hours); exit 3 waits out the interval ([watchdog](docs/watchdog.md), [configuration](docs/configuration.md)).
 

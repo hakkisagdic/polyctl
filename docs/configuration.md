@@ -112,7 +112,7 @@ project is not this key: its directory is `root` on an entry of `secondary`.
 | `limits.refuse_below_free_disk_gib` | `8` | machine | GiB free on the volume that holds the home, never /, below which a gate run and polyctl lock wait for the machine, then refuse, and a lane start refuses; 0: never |
 | `binaries.extra_dirs` | `none` | machine | directories searched for agent binaries after PATH, before the usual install locations; a relative one is not searched |
 | `watchdog.bypass_adapters` | `none` | machine | adapters whose implementer the watchdog may nudge with the flag that turns off their own sandbox; none: such a nudge is refused |
-| `review.api_providers` | `none` | machine | OpenAI-compatible providers the API reviewer may ask, each `<word> <base URL> <variable holding its key>`; a reviewer names one as `<word>/<model>`; none: no provider |
+| `review.api_providers` | `none` | machine | OpenAI-compatible providers the API reviewer may ask, each `<word> <base URL> <variable holding its key, or file:<path> of a 0600 file>`; a reviewer names one as `<word>/<model>`; none: no provider |
 | `filters.probe_programs` | `['rtk']` | machine | programs polyctl doctor may run as a user-level shell-command filter hook, to prove it leaves measurements alone |
 | `hooks.probe_timeout_seconds` | `60` | machine | seconds Git may take to run polyctl's pre-commit hook on the synthetic candidate that proves it is installed |
 | `filters.probe_timeout_seconds` | `5` | machine | seconds a probed filter hook may take to answer for one measurement command before polyctl stops asking it |

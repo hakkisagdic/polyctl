@@ -10,12 +10,13 @@ and sending `tool_choice: "none"` once a bound is reached), and writes the final
 usage (`rounds`, `read_bytes`) beside it (API-REVIEWER-TOOLS, API-REVIEWER-TOOLS-3).
 
 The provider is the machine's. `review.api_providers` names each by a word, with its base URL and
-the environment variable that holds its key; the model is `<provider>/<model>` (or under `--protocol uhp`,
-`[<provider>/][<harness_id>/]<model>` when the adapter declares `--default-url` and `--key-env`). The key
-is read from that variable at the moment it is sent, sent to that URL alone - over HTTPS, or to this
+the environment variable that holds its key, or `file:<path>` of a 0600 file that does; the model is
+`<provider>/<model>` (or under `--protocol uhp`, `[<provider>/][<harness_id>/]<model>` when the adapter declares
+`--default-url` and `--key-env` or `--key-file`). The key is read from that variable (or file) at the moment it is sent, sent to that URL alone - over HTTPS, or to this
 machine with no proxy between - and never carried through a redirect. It is never written anywhere.
 """
 import argparse
+import errno
 import json
 import ntpath
 import os
@@ -118,7 +119,10 @@ TOOLS = [
 
 
 def providers(entries):
-    """{word: (base URL, key variable)} from `review.api_providers`, or ValueError naming the entry that is not one.
+    """{word: (base URL, key source)} from `review.api_providers`, or ValueError naming the entry that is not one.
+
+    The key source is `("env", VARIABLE)` or, when the third word is `file:<path>` (`~` expanded), `("file", absolute
+    path)`; a path may hold spaces, and is read only when the key is sent (`_read_key_file`).
 
     `/chat/completions` is put after the base URL. Behind a `?` or a `#` it landed in the query or the fragment, and
     the key went to the base URL's own path; and a user or a password in the URL is a credential written in a setting,
@@ -128,10 +132,11 @@ def providers(entries):
     table = {}
     for entry in entries or []:
         words = str(entry).split()
-        if len(words) != 3:
+        is_file = len(words) >= 3 and words[2].startswith("file:")
+        if len(words) != 3 and not is_file:
             raise ValueError(f"{entry!r} in review.api_providers is not a word, a base URL and the environment "
                              "variable that holds its key")
-        name, url, variable = words
+        name, url, variable = words[:3]
         parsed = urllib.parse.urlparse(url)
         if "@" in parsed.netloc:
             raise ValueError(f"{name}'s base URL names a user or a password: write it without them, since the key is "
@@ -142,10 +147,72 @@ def providers(entries):
         if not (parsed.scheme == "https" or parsed.scheme == "http" and parsed.hostname in LOOPBACK) \
                 or not parsed.hostname:
             raise ValueError(f"{name}'s base URL {url} is not https: its key would leave this machine unprotected")
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
+        if is_file:
+            path = str(entry).split(None, 2)[2][len("file:"):].strip()
+            if not path:
+                raise ValueError(f"{name}'s key is read from file:, which names no file")
+            source = ("file", os.path.abspath(os.path.expanduser(path)))
+        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
+            source = ("env", variable)
+        else:
             raise ValueError(f"{name}'s key is named {variable!r}, which is no environment variable")
-        table[name] = (url.rstrip("/"), variable)
+        table[name] = (url.rstrip("/"), source)
     return table
+
+
+KEY_FILE_MAX_BYTES = 4096
+
+
+def _read_key_file(path):
+    """The key held in the file `path`, or ValueError saying why it is not read: the path and the reason, never the content.
+
+    The file is opened without following a link, and what is checked is the open descriptor, not the name: a regular
+    file, the current user's own, with no permission for the group or others, of at most 4096 bytes. One trailing line
+    break is dropped; what is left must be printable ASCII, as an environment variable's key must.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"{path} is a symbolic link: name the file itself") from None
+        raise ValueError(f"{path} cannot be opened ({exc.strerror or type(exc).__name__})") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        if hasattr(os, "getuid") and info.st_uid != os.getuid():
+            raise ValueError(f"{path} is not owned by the user running polyctl")
+        if os.name != "nt" and info.st_mode & 0o077:
+            raise ValueError(f"{path} is readable by group or others (mode {info.st_mode & 0o777:04o}): chmod 600 it")
+        if info.st_size > KEY_FILE_MAX_BYTES:
+            raise ValueError(f"{path} is larger than {KEY_FILE_MAX_BYTES} bytes, which no key is")
+        try:
+            data = b""
+            while len(data) <= KEY_FILE_MAX_BYTES:
+                chunk = os.read(fd, KEY_FILE_MAX_BYTES + 1 - len(data))
+                if not chunk:
+                    break
+                data += chunk
+        except OSError as exc:
+            raise ValueError(f"{path} cannot be read ({exc.strerror or type(exc).__name__})") from None
+    finally:
+        os.close(fd)
+    if len(data) > KEY_FILE_MAX_BYTES:
+        raise ValueError(f"{path} is larger than {KEY_FILE_MAX_BYTES} bytes, which no key is")
+    for tail in (b"\r\n", b"\n"):
+        if data.endswith(tail):
+            data = data[:-len(tail)]
+            break
+    if not data:
+        raise ValueError(f"{path} holds no key")
+    try:
+        key = data.decode("ascii")
+    except UnicodeDecodeError:
+        key = None
+    if key is None or not re.fullmatch(r"[\x20-\x7e]+", key):
+        raise ValueError(f"{path} holds a character outside printable ASCII, which no header carries")
+    return key
 
 
 def _scrub(text, key):
@@ -817,6 +884,8 @@ def main(argv=None):
                         help="environment variable overriding --default-url")
     parser.add_argument("--key-env", default=None,
                         help="environment variable holding the key for the default base URL")
+    parser.add_argument("--key-file", default=None,
+                        help="0600 file holding the key for the default base URL (instead of --key-env)")
     parser.add_argument("--model", required=True, help="<provider>/<model>, the provider named in review.api_providers")
     parser.add_argument("--diff-file", required=True, help="the candidate polyctl wrote; the prompt carries the same diff")
     parser.add_argument("--output", required=True, help="where the answer is written")
@@ -829,6 +898,8 @@ def main(argv=None):
         print(f"{parser.prog}: {text}", file=sys.stderr)
         return code
 
+    if args.key_env and args.key_file:
+        return refuse("--key-env and --key-file both name where the key is: give one")
     if args.protocol == "uhp" and args.tree is not None:
         return refuse("--tree cannot be used with --protocol uhp: a UHP endpoint runs tools inside its own "
                       "container and reserves the client tools field")
@@ -840,17 +911,18 @@ def main(argv=None):
         return refuse(str(exc))
 
     harness_tag = None
-    if args.protocol == "uhp" and (args.default_url or args.base_url_env) and args.key_env:
+    if args.protocol == "uhp" and (args.default_url or args.base_url_env) and (args.key_env or args.key_file):
         head, sep, tail = args.model.partition("/")
         if sep and head in table:
             provider = head
-            url, variable = table[provider]
+            url, source = table[provider]
             model_spec = tail
         else:
             raw_url = (os.environ.get(args.base_url_env) if args.base_url_env else None) or args.default_url
             provider = args.base_url_env.split("_", 1)[0].lower() if args.base_url_env else "uhp"
+            key_word = f"file:{args.key_file}" if args.key_file else args.key_env
             try:
-                url, variable = providers([f"{provider} {raw_url} {args.key_env}"])[provider]
+                url, source = providers([f"{provider} {raw_url} {key_word}"])[provider]
             except ValueError as exc:
                 return refuse(str(exc))
             model_spec = args.model
@@ -869,7 +941,7 @@ def main(argv=None):
         if provider not in table:
             return refuse(f"review.api_providers names no {provider}; the machine's providers are "
                           f"{', '.join(sorted(table)) or 'none'}")
-        url, variable = table[provider]
+        url, source = table[provider]
         if args.protocol == "uhp" and "/" in model_spec:
             harness_tag, _, model = model_spec.partition("/")
             if not harness_tag or not model:
@@ -877,13 +949,20 @@ def main(argv=None):
         else:
             model = model_spec
 
-    key = os.environ.get(variable)
-    if not key:
-        return refuse(f"{variable} is not set, and it holds {provider}'s key")
-    # A header carries printable ASCII alone, and the error that refuses one names its value: a key holding a line
-    # break was printed with it (API-REVIEWER-2). What the key holds is not said.
-    if not re.fullmatch(r"[\x20-\x7e]+", key):
-        return refuse(f"{variable} holds a character outside printable ASCII, which no header carries")
+    if source[0] == "file":
+        try:
+            key = _read_key_file(source[1])
+        except ValueError as exc:
+            return refuse(str(exc))
+    else:
+        variable = source[1]
+        key = os.environ.get(variable)
+        if not key:
+            return refuse(f"{variable} is not set, and it holds {provider}'s key")
+        # A header carries printable ASCII alone, and the error that refuses one names its value: a key holding a line
+        # break was printed with it (API-REVIEWER-2). What the key holds is not said.
+        if not re.fullmatch(r"[\x20-\x7e]+", key):
+            return refuse(f"{variable} holds a character outside printable ASCII, which no header carries")
     if not os.path.isfile(args.diff_file):
         return refuse(f"the candidate {args.diff_file} is not there")
     prompt = sys.stdin.read() if args.prompt == "-" else args.prompt

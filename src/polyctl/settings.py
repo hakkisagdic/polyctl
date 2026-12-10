@@ -281,7 +281,7 @@ SETTINGS = {
         "none: such a nudge is refused"),
     "review.api_providers": Setting(
         [], list, None, None, "machine",
-        "OpenAI-compatible providers the API reviewer may ask, each `<word> <base URL> <variable holding its key>`; "
+        "OpenAI-compatible providers the API reviewer may ask, each `<word> <base URL> <variable holding its key, or file:<path> of a 0600 file>`; "
         "a reviewer names one as `<word>/<model>`; none: no provider"),
     "filters.probe_programs": Setting(
         ["rtk"], list, None, None, "machine",

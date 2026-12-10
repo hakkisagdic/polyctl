@@ -297,8 +297,14 @@ one in a minute and a half. The client says so, with the tokens spent, and the r
 UNAVAILABLE rather than answered (API-REVIEWER-5). A gateway that serves several model families through one key
 reviews with whichever the route names, so the family is named as for any tool:
 
+A provider's third word may instead be `file:<path>` (`~` is expanded): the client then reads the key from that file when
+it sends it, and refuses a file that is a link, is not a regular file of the current user, is readable by its group or
+others, or is over 4,096 bytes, saying the path and why, never the content. `--key-file PATH` does the same for the
+`--default-url` of a UHP adapter, in place of `--key-env`.
+
 ```bash
 polyctl config set review.api_providers "example https://api.example.com/v1 EXAMPLE_API_KEY" --machine
+polyctl config set review.api_providers "example https://api.example.com/v1 file:~/.config/polyctl-reviewer/keysmith.key" --machine
 polyctl role set reviewer openai-api --model example/<model> --family <family>
 ```
 
