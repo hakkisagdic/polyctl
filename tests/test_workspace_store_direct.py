@@ -130,3 +130,26 @@ def test_two_thousand_junk_directories_cost_nothing(tmp_path, monkeypatch):
     found = A.store_sessions("fake", cwd)
     assert time.monotonic() - started < 1.0
     assert [row["session"] for row in found] == ["ses"]
+
+
+def test_a_declared_scheme_whose_directory_is_missing_reads_nothing_else(tmp_path, monkeypatch):
+    base, _ = make_store(tmp_path, monkeypatch)
+    cwd = str(tmp_path / "repo")
+    add_junk(base, 2000)
+    # a session of the cwd under another name: a full scan would find it, the declared scheme must not look
+    add_session(base / "renamed-by-a-new-kiro", "ses", [cwd], 1000)
+    assert not (base / digest(cwd)).exists()
+    assert not (base / digest(os.path.realpath(cwd))).exists()
+
+    touched = []
+    real_open, real_listdir = builtins.open, os.listdir
+    monkeypatch.setattr(builtins, "open", lambda file, *a, **k: (touched.append(str(file)), real_open(file, *a, **k))[1])
+    monkeypatch.setattr(os, "listdir", lambda path=".": (touched.append(str(path)), real_listdir(path))[1])
+    started = time.monotonic()
+    found = A.store_sessions("fake", cwd)
+    elapsed = time.monotonic() - started
+    monkeypatch.undo()
+
+    assert found == []
+    assert elapsed < 1.0
+    assert not [path for path in touched if "junk" in path or "renamed-by-a-new-kiro" in path]
