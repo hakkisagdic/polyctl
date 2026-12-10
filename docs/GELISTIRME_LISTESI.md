@@ -49,7 +49,7 @@
 
 ### [x] P0-3: Pre-Commit Gizli Anahtar (Secret), PII ve Güvenlik Politikası Tarayıcısı (`security-scan`)
 - **Matris Kalemi:** `#7` (`yok` → `var`) · **Skor:** `10.0` · **Efor:** S–M (2) · **Bağımlılık:** Yok.
-- **Kapsam:** `src/polyctl/security.py` ve `polyctl security-scan` komutu (`SEC-001`..`SEC-008`: Anthropic, OpenAI, AWS, GitHub PAT, PEM özel anahtar, Slack/canlı ödeme anahtarı, URL içi parola ve TCKN PII). `lib.git_binary()` ile `git diff --cached --no-ext-diff --no-textconv` üzerinden staged değişiklikleri veya `--paths` ile verilen yolları tarar; PII ve gizli dizgileri son karakterlerini göstermeden maskeler (`REDACTED`).
+- **Kapsam:** `src/polyctl/security.py` ve `polyctl security-scan` komutu (`SEC-001`..`SEC-011`: Anthropic, OpenAI, AWS, GitHub PAT, PEM özel anahtar, Slack/canlı ödeme anahtarı, URL içi parola, TCKN PII, Google API, npm ve Hugging Face jetonları). `lib.git_binary()` ile `git diff --cached --no-ext-diff --no-textconv` üzerinden staged değişiklikleri veya `--paths` ile verilen yolları tarar; PII ve gizli dizgileri son karakterlerini göstermeden maskeler (`REDACTED`).
 - **Kabul Kriterleri:**
   1. `polyctl security-scan` staged diff veya `--paths` dosyalarını tarar; temizse `0`, bulgu veya git/dosya hatası varsa kapalı-güvenli `1` koduyla çıkar.
   2. Çıktıda hiçbir gizli anahtar veya TCKN açık metin olarak yer almaz.
