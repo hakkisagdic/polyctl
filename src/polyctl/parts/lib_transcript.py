@@ -83,13 +83,17 @@ def session_stores(kind):
             if isinstance(adapter.get("sessions"), dict) and adapter["sessions"].get("kind") == kind]
 
 
-def _workspace_sessions(store):
-    """Every session a workspace-meta store holds: its id, workspace directory, workspaces and transcript age."""
+def _workspace_sessions(store, only=None):
+    """Every session a workspace-meta store holds: its id, workspace directory, workspaces and transcript age.
+
+    `only`, when given, is the names of the workspace directories to read: the rest of the store is not
+    listed, and a name that is not a directory there is skipped.
+    """
     base = _home_path(store.get("dir"))
     # A directory gone between the listing and the read, and a metadata file that holds no JSON object, are
     # a session this store does not have; each stopped every reader of the store (REVIEWER-IDENTITY-2).
     try:
-        workspaces = os.listdir(base) if os.path.isdir(base) else []
+        workspaces = (os.listdir(base) if os.path.isdir(base) else []) if only is None else list(only)
     except OSError:
         workspaces = []
     for ws in workspaces:
@@ -113,6 +117,23 @@ def _workspace_sessions(store):
                 continue
             yield {"session": sess, "workspace_hash": ws, "paths": m.get(store["workspaces"]) or [], "mtime": mtime,
                    "title": m.get(store.get("title") or "title", ""), "status": m.get(store.get("status") or "status", "")}
+
+
+def _workspace_dirs_for(store, cwd):
+    """The workspace directory names a store files `cwd` under, or None when its naming is not declared.
+
+    `workspace_dir: sha256-16` names a directory by the first 16 hex characters of the SHA-256 of the
+    workspace path; the path as given and its real path (a symlinked checkout) are both tried.
+    """
+    if store.get("workspace_dir") != "sha256-16" or not isinstance(cwd, str) or not cwd:
+        return None
+    import hashlib
+    names = []
+    for path in (cwd, os.path.realpath(cwd)):
+        name = hashlib.sha256(path.encode(UTF8)).hexdigest()[:16]
+        if name not in names:
+            names.append(name)
+    return names
 
 
 def _declared_store(ident):
@@ -183,7 +204,10 @@ def store_sessions(ident, cwd):
     rows = []
     if store.get("kind") == "workspace-meta":
         base = _home_path(store.get("dir"))
-        for row in _workspace_sessions(store):
+        only = _workspace_dirs_for(store, cwd)
+        if only is None and store.get("workspace_dir") == "sha256-16":
+            return []
+        for row in _workspace_sessions(store, only):
             if isinstance(row["paths"], list) and cwd in row["paths"]:
                 folder = os.path.join(base, row["workspace_hash"], row["session"])
                 rows.append({"adapter": ident, "session": row["session"], "workspace_hash": row["workspace_hash"],

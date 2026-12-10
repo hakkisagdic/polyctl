@@ -161,6 +161,7 @@
     "meta": "session.json",
     "transcript": "messages.jsonl",
     "workspaces": "workspacePaths",
+    "workspace_dir": "sha256-16",
     "title": "title",
     "status": "status"
   },
