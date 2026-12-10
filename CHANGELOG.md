@@ -12,6 +12,8 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-11
+
 ### New commands
 
 - `polyctl -g projects` (`list [--json]`, `add`, `state`, `tier`, `manage`, `unmanage`, `forget`, `adopt`) manages the v2 project registry in `~/.polyctl/projects.json` with optional `state`, `tier`, `managed`, `install`, `mode` and `seen` fields while leaving untouched older rows byte-identical, appending reversible `registry-set` events to `~/.polyctl/events.jsonl`, and pointing `polyctl projects` to `-g projects` ([commands](docs/commands.md)) (GLOBAL-FLAG-1).
@@ -22,14 +24,24 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 - The API reviewer can read its key from a file: a `review.api_providers` entry may end in `file:<path>` instead of a variable name (and `polyctl-api-review --key-file PATH` does the same for a UHP default URL), read when the key is sent and refused unless it is a regular file of the current user with no group or other permissions and at most 4,096 bytes (FAB-3556) ([adapters.md](docs/adapters.md))
 - Top-level `-g`/`--global` routes `polyctl -g config list|get|set|unset` through the same machine settings path and file as `--machine` (`~/.polyctl/settings.json`, with `--machine` unchanged), is accepted as a no-op by `events`, `fleet`, `room`, `recall` and `digest`, and is refused with a one-line explanation on every per-project gate, ledger or person command (part of GLOBAL-FLAG-1).
 - When `catchup.every_hours` is above 0 and a review or gates waiver is open, the watchdog starts one detached `polyctl catchup --limit` (`catchup.limit`) that spends the reviewer's quota. The default `0` starts none, and a person runs `polyctl catchup` as before. Exit 1 tells a person once (`catchup-failed`, six hours); exit 3 waits out the interval ([watchdog](docs/watchdog.md), [configuration](docs/configuration.md)).
+- `polyctl security-scan` also finds Google API keys (`SEC-009`), npm access tokens (`SEC-010`) and Hugging Face access tokens (`SEC-011`), and `--paths` reads each file whole in 1 MiB chunks instead of only its first 2 MB: a line over 1 MiB is checked up to that size, and the result counts `skipped_files` (binary) and `truncated_files` (FAB-1001, FAB-1002).
+- An SMTP mail entry in `~/.polyctl/email.json` accepts `tls_server_name`, the certificate name to expect when `host` is a local tunnel; the certificate is still verified (FAB-3193).
+- A gate marked `"serialise": false` in `.polyctl/gates.json` runs without the machine gate lock, and a `polyctl verify` or `merge-check` run whose gates are all marked so does not wait for it; a gate with no key still takes the lock, and the verification records whether it held it (FAB-3286) ([roles](docs/roles.md)).
 
 ### Fixes
 
 - Liveness checks (`_pid_alive`, `_command_state`, `helper_register`, and the watchdog's `_pid_exists`) treat `PermissionError` (`EPERM`) from signal-0 probes as a running process rather than dead (FAB-3426).
+- `polyctl mode` and the other readers of a Kiro session store go straight to the workspace's own session folder, named by a hash of its path, instead of reading every folder in the store, so they stay fast with thousands of old sessions; a store that is not in that layout is read as before (FAB-3484).
+- Mail, notices and evidence checks no longer treat the tail of an ordinary word that ends in `sk-` (such as `task-` followed by a long name) as an API key and redact it (FAB-3302).
+- `polyctl -g projects list` prints the error and exits 2 when `~/.polyctl/projects.json` cannot be read, instead of showing an empty list (6b7319a).
+- On macOS, `polyctl` tells a zombie process from a live one and reads a process group's CPU time from the kernel, so a sandbox that may not start `ps` still gets the right answer (7fbf95e).
+- `polyctl security-scan` reads the file names and line numbers in a staged diff correctly when git quotes a path (spaces, non-ASCII characters) and no longer counts the `+++` header or a `\ No newline` marker as an added line (FAB-1000).
 
 ### Security
 
 - `polyctl_inbox` and `polyctl_ack` keep the mailbox inside the project: a `mailbox` that is absolute, names the project root itself, or resolves outside is refused, a symlink directory is kept only when its real path stays inside, and a mail entry that is a symlink or not a regular file (such as a FIFO or directory) is not read, ingested, or removed; `polyctl_report` and the mailbox list on `polyctl_status` use that same boundary and regular-file rule ([mcp](docs/mcp.md)).
+- An SMTP mail entry whose `tls` is not `starttls`, `implicit` or `none` is no longer sent in the clear: nothing is sent and one `mail: tls value not recognised` notice is recorded; `tls: none` with a login is sent only to a loopback host (FAB-1003).
+- Policy checks no longer guess the `owner` or `admin` role from a name such as `build-owner`: those two need the exact name or an explicit role binding, and a staged diff whose size cannot be measured is denied with a `max_product_lines` violation instead of counted as zero lines (FAB-998, FAB-999).
 
 ## [0.8.0] - 2026-11-22
 
@@ -746,7 +758,8 @@ backlog row it closed.
 
 - The first release: attach to a coding agent already running, watch it, restart it when it stalls, run its gates independently, and decide from that evidence what may be committed (7fb15cf).
 
-[Unreleased]: https://github.com/hakkisagdic/polyctl/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/hakkisagdic/polyctl/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/hakkisagdic/polyctl/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/hakkisagdic/polyctl/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/hakkisagdic/polyctl/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/hakkisagdic/polyctl/compare/v0.5.2...v0.6.0
