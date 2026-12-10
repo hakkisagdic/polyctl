@@ -5,6 +5,7 @@ from . import billing as BIL, lib as A, security as SEC, storage
 
 UTF8, POLICY_REL = "utf-8", ".polyctl/policy/policy.json"
 ROLES = ("owner", "admin", "architect", "reviewer", "implementer", "auditor")
+_PRIVILEGED_ROLES = ("owner", "admin")
 ROLE_PERMISSIONS = {
     "owner": ("policy:write", "billing:write", "compliance:export", "commit:grant", "code:write", "review:submit", "security:scan", "audit:read"),
     "admin": ("policy:write", "billing:write", "compliance:export", "commit:grant", "code:write", "review:submit", "security:scan", "audit:read"),
@@ -169,8 +170,11 @@ def resolve_actor_role(pol, actor):
     if actor_s in bindings:
         return bindings[actor_s]
     low = actor_s.lower()
+    if low in ROLES:
+        return low
+    # Guessed roles never include the privileged ones: owner/admin need an exact name or an explicit binding.
     for r in ROLES:
-        if low == r or f"-{r}" in low or low.startswith(f"{r}-"):
+        if r not in _PRIVILEGED_ROLES and (low.endswith(f"-{r}") or low.startswith(f"{r}-")):
             return r
     return "implementer"
 
@@ -205,9 +209,11 @@ def evaluate_policy(root, *, actor="implementer", permission=None):
         measured = A.candidate_size(root, cand)
         prod = (measured.get("kinds") or {}).get("product") or {}
         prod_lines = int(prod.get("added", 0)) + int(prod.get("deleted", 0))
-    except Exception:
-        prod_lines = 0
-    if prod_lines > max_lines:
+    except Exception as exc:
+        prod_lines = None
+        violations.append({"rule": "max_product_lines", "severity": "HIGH",
+                           "message": f"staged diff size could not be measured: {type(exc).__name__}"})
+    if prod_lines is not None and prod_lines > max_lines:
         violations.append({"rule": "max_product_lines", "severity": "HIGH",
                            "message": f"staged product diff ({prod_lines} lines) exceeds policy max_product_lines ({max_lines})"})
     if rules.get("require_security_scan", True):
@@ -283,7 +289,7 @@ def cmd_policy(cfg, args):
             if as_json:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
             elif res["ok"]:
-                print(f"POLICY ALLOW · actor={res['actor']} (role={res['role']}) · paths={len(res['changed_paths'])} · product_lines={res['product_lines']}")
+                print(f"POLICY ALLOW · actor={res['actor']} (role={res['role']}) · paths={len(res['changed_paths'])} · product_lines={'unknown' if res['product_lines'] is None else res['product_lines']}")
             else:
                 print(f"POLICY DENY · actor={res['actor']} (role={res['role']}) · {len(res['violations'])} violation(s):", file=sys.stderr)
                 for v in res["violations"]:
