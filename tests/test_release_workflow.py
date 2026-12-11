@@ -29,6 +29,8 @@ from tests.test_windows_lane_parity import _gh_render
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 RELEASE = os.path.join(WORKFLOWS, "release.yml")
+TESTS = os.path.join(WORKFLOWS, "tests.yml")
+RELEASING = os.path.join(ROOT, "packaging", "RELEASING.md")
 
 
 def _text(path):
@@ -60,6 +62,41 @@ def test_the_jobs_that_publish_run_for_a_tag_alone():
     for job in ("pypi", "github-release"):
         assert "    if: github.ref_type == 'tag'" in _job(text, job), job
     assert "id-token: write" in "\n".join(_job(text, "pypi"))
+
+
+def test_the_ci_builds_the_wheel_on_every_push_and_pr():
+    """tests.yml builds the wheel and checks the adapters on push and PR, so a packaging failure
+    is seen before the release tag, not at it (polyctl-paket-ci)."""
+    text = _text(TESTS)
+    on_block = text.split("\non:", 1)[1].split("\npermissions:", 1)[0]
+    assert "\n  push:" in on_block and "\n  pull_request:" in on_block
+
+    job = "\n".join(_job(text, "build"))
+    assert "run: python -m build" in job
+    assert not re.search(r"^\s+if:", job, re.M)  # the job is not restricted to one event
+    assert not re.search(r"^\s+needs:", job, re.M)  # nor skipped when another job is red
+    assert re.search(r"/adapters/.*?>=\s*(\d+)", job, re.S)
+
+
+def test_the_adapter_threshold_in_the_wheel_is_one_number_everywhere():
+    """The adapter count the wheel must hold is one threshold: the CI build, the release build and
+    the releasing doc all hold the same number (polyctl-paket-ci)."""
+    thresholds = {
+        "tests.yml build job": "\n".join(_job(_text(TESTS), "build")),
+        "release.yml build job": "\n".join(_job(_text(RELEASE), "build")),
+        "packaging/RELEASING.md": _text(RELEASING),
+    }
+    found = {name: int(re.search(r"/adapters/.*?>=\s*(\d+)", text, re.S).group(1))
+             for name, text in thresholds.items()}
+    assert found == {"tests.yml build job": 15, "release.yml build job": 15, "packaging/RELEASING.md": 15}
+
+
+def test_the_ci_build_does_not_publish():
+    """The push/PR build checks packaging without the publish grant or the pypi environment (polyctl-paket-ci)."""
+    job = "\n".join(_job(_text(TESTS), "build"))
+    assert "environment:" not in job
+    assert "id-token" not in job
+    assert "pypi" not in job
 
 
 def _input_contexts(text):
