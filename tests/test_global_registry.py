@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import sys
 import time
 from types import SimpleNamespace
@@ -32,11 +33,14 @@ def _make_project(parent, name, *, marker=False):
     return root
 
 
-def _read_events(home):
-    path = home / ".polyctl" / "events.jsonl"
+def _read_events_file(path):
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _read_events(home):
+    return _read_events_file(home / ".polyctl" / "events.jsonl")
 
 
 def test_list_json_preserves_old_rows_and_leaves_file_bytes_untouched(tmp_path, pinned_home, capsys):
@@ -168,6 +172,8 @@ def test_hermetic_home_reads_nothing_outside_pinned_home(tmp_path, pinned_home, 
             ["-g", "projects", "tier", "acme-api", "1"],
             ["-g", "projects", "manage", "acme-api"],
             ["-g", "projects", "unmanage", "acme-api"],
+            ["-g", "projects", "set", "acme-api", "mode", '"full"'],
+            ["-g", "projects", "unset", "acme-api", "mode"],
             ["-g", "projects", "adopt", str(tree)],
             ["-g", "projects", "forget", "acme-api"],
         ):
@@ -345,3 +351,268 @@ def test_adopt_docs_mention_depth_and_dir_limits():
         assert len(lines) == 1
         assert "6" in lines[0]
         assert "20000" in lines[0]
+
+
+def _split_undo_chain(undo):
+    tokens = shlex.split(undo)
+    parts, current = [], []
+    for tok in tokens:
+        if tok == "&&":
+            parts.append(current)
+            current = []
+        else:
+            current.append(tok)
+    if current:
+        parts.append(current)
+    return parts
+
+
+def test_state_and_optional_field_undo_unset_restores_original_bytes(tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+
+    proj = _make_project(tmp_path, "k")
+    reg = pinned_home / ".polyctl" / "projects.json"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    initial = {"k": {"root": os.path.realpath(str(proj)), "at": 100}}
+    reg.write_text(json.dumps(initial, indent=1, sort_keys=True), encoding="utf-8")
+    before_bytes = reg.read_bytes()
+
+    assert cli.main(["-g", "projects", "state", "k", "archived"]) == 0
+    capsys.readouterr()
+    ev = _read_events_file(events_file)[-1]
+    assert ev["undo"] == "polyctl -g projects unset k state"
+
+    assert cli.main(shlex.split(ev["undo"])[1:]) == 0
+    capsys.readouterr()
+    assert reg.read_bytes() == before_bytes
+
+    unset_ev = _read_events_file(events_file)[-1]
+    assert unset_ev["undo"] == "polyctl -g projects set k state '\"archived\"'"
+    assert cli.main(shlex.split(unset_ev["undo"])[1:]) == 0
+    capsys.readouterr()
+    assert A.project_registry()["k"]["state"] == "archived"
+
+    assert cli.main(["-g", "projects", "state", "k", "done"]) == 0
+    capsys.readouterr()
+    overwrite_ev = _read_events_file(events_file)[-1]
+    assert overwrite_ev["undo"] == "polyctl -g projects set k state '\"archived\"'"
+    assert cli.main(shlex.split(overwrite_ev["undo"])[1:]) == 0
+    capsys.readouterr()
+    assert A.project_registry()["k"]["state"] == "archived"
+
+    assert cli.main(["-g", "projects", "manage", "k"]) == 0
+    capsys.readouterr()
+    assert _read_events_file(events_file)[-1]["undo"] == "polyctl -g projects unset k managed"
+
+    for field, raw_val, parsed_val in (
+        ("install", '"managed"', "managed"),
+        ("mode", '"full"', "full"),
+        ("seen", "250", 250),
+    ):
+        assert cli.main(["-g", "projects", "set", "k", field, raw_val]) == 0
+        capsys.readouterr()
+        set_ev = _read_events_file(events_file)[-1]
+        assert set_ev["undo"] == f"polyctl -g projects unset k {field}"
+        assert A.project_registry()["k"][field] == parsed_val
+        assert cli.main(shlex.split(set_ev["undo"])[1:]) == 0
+        capsys.readouterr()
+        assert field not in A.project_registry()["k"]
+
+
+def test_forget_undo_chain_restores_all_optional_fields(tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+
+    proj = _make_project(tmp_path, "k")
+    assert cli.main(["-g", "projects", "add", str(proj)]) == 0
+    assert cli.main(["-g", "projects", "state", "k", "archived"]) == 0
+    assert cli.main(["-g", "projects", "tier", "k", "3"]) == 0
+    assert cli.main(["-g", "projects", "manage", "k"]) == 0
+    assert cli.main(["-g", "projects", "set", "k", "install", '"managed"']) == 0
+    assert cli.main(["-g", "projects", "set", "k", "mode", '"full"']) == 0
+    assert cli.main(["-g", "projects", "set", "k", "seen", '"2026-12-06T12:00:00Z"']) == 0
+    capsys.readouterr()
+
+    before = dict(A.project_registry()["k"])
+    assert cli.main(["-g", "projects", "forget", "k"]) == 0
+    capsys.readouterr()
+    assert "k" not in A.project_registry()
+
+    ev = _read_events_file(events_file)[-1]
+    assert ev["new"] is None
+    commands = _split_undo_chain(ev["undo"])
+    assert commands[0][:4] == ["polyctl", "-g", "projects", "add"]
+    set_fields = [cmd[5] for cmd in commands[1:]]
+    assert set_fields == ["state", "tier", "managed", "install", "mode", "seen"]
+    assert "root" not in set_fields and "at" not in set_fields
+
+    for cmd in commands:
+        assert cmd[:3] == ["polyctl", "-g", "projects"]
+        assert cli.main(cmd[1:]) == 0
+    capsys.readouterr()
+
+    restored = A.project_registry()["k"]
+    assert {f: v for f, v in restored.items() if f != "at"} == {f: v for f, v in before.items() if f != "at"}
+
+
+def test_all_registry_event_undos_are_valid_projects_commands(tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+
+    p1 = _make_project(tmp_path, "proj one")
+    tree = tmp_path / "adopt-tree"
+    _make_project(tree, "proj-two", marker=True)
+
+    for argv in (
+        ["-g", "projects", "add", str(p1)],
+        ["-g", "projects", "state", "proj one", "active"],
+        ["-g", "projects", "state", "proj one", "done"],
+        ["-g", "projects", "tier", "proj one", "1"],
+        ["-g", "projects", "tier", "proj one", "4"],
+        ["-g", "projects", "manage", "proj one"],
+        ["-g", "projects", "unmanage", "proj one"],
+        ["-g", "projects", "set", "proj one", "install", '"standalone"'],
+        ["-g", "projects", "set", "proj one", "install", '"managed"'],
+        ["-g", "projects", "set", "proj one", "mode", '"lite"'],
+        ["-g", "projects", "set", "proj one", "seen", "1234"],
+        ["-g", "projects", "unset", "proj one", "install"],
+        ["-g", "projects", "unset", "proj one", "mode"],
+        ["-g", "projects", "unset", "proj one", "seen"],
+        ["-g", "projects", "adopt", str(tree)],
+        ["-g", "projects", "forget", "proj one"],
+    ):
+        assert cli.main(argv) == 0
+    capsys.readouterr()
+
+    parser = cli.build_parser()
+    events = _read_events_file(events_file)
+    assert len(events) == 16
+    for ev in events:
+        undo = ev["undo"]
+        assert " on " not in undo
+        assert not undo.startswith("restore ")
+        tokens = shlex.split(undo)
+        assert tokens[:3] == ["polyctl", "-g", "projects"]
+        for cmd in _split_undo_chain(undo):
+            assert cmd[:3] == ["polyctl", "-g", "projects"]
+            parser.parse_args(cmd[1:])
+
+
+def test_unwritable_events_returns_1_and_keeps_registry_change(tmp_path, pinned_home, monkeypatch, capsys):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a dir", encoding="utf-8")
+    unwritable = blocker / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(unwritable))
+
+    p_add = _make_project(tmp_path, "proj-add")
+    tree = tmp_path / "adopt-tree"
+    p_adopt = _make_project(tree, "proj-adopt", marker=True)
+
+    start = time.monotonic()
+
+    code = cli.main(["-g", "projects", "add", str(p_add)])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "registry-set event was not written" in err
+    assert "the registry changed" in err
+    assert str(unwritable) in err
+    assert A.project_registry()["proj-add"]["root"] == os.path.realpath(str(p_add))
+
+    code = cli.main(["-g", "projects", "state", "proj-add", "archived"])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "registry-set event was not written" in err
+    assert A.project_registry()["proj-add"]["state"] == "archived"
+
+    code = cli.main(["-g", "projects", "set", "proj-add", "mode", '"full"'])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "registry-set event was not written" in err
+    assert A.project_registry()["proj-add"]["mode"] == "full"
+
+    code = cli.main(["-g", "projects", "unset", "proj-add", "mode"])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "registry-set event was not written" in err
+    assert "mode" not in A.project_registry()["proj-add"]
+
+    code = cli.main(["-g", "projects", "forget", "proj-add"])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "registry-set event was not written" in err
+    assert "proj-add" not in A.project_registry()
+
+    code = cli.main(["-g", "projects", "adopt", str(tree)])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "registry-set event was not written" in err
+    assert A.project_registry()["proj-adopt"]["root"] == os.path.realpath(str(p_adopt))
+
+    assert time.monotonic() - start < 3.0
+
+    events_dir = tmp_path / "events_dir"
+    events_dir.mkdir()
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_dir))
+    code = cli.main(["-g", "projects", "state", "proj-adopt", "done"])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "registry-set event was not written" in err
+    assert A.project_registry()["proj-adopt"]["state"] == "done"
+
+    writable = tmp_path / "writable-events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(writable))
+    p_ok = _make_project(tmp_path, "proj-ok")
+    tree_ok = tmp_path / "adopt-ok"
+    _make_project(tree_ok, "proj-ok-adopt", marker=True)
+    for argv in (
+        ["-g", "projects", "add", str(p_ok)],
+        ["-g", "projects", "state", "proj-ok", "active"],
+        ["-g", "projects", "set", "proj-ok", "mode", '"lite"'],
+        ["-g", "projects", "unset", "proj-ok", "mode"],
+        ["-g", "projects", "forget", "proj-ok"],
+        ["-g", "projects", "adopt", str(tree_ok)],
+    ):
+        assert cli.main(argv) == 0
+    capsys.readouterr()
+    assert len(_read_events_file(writable)) == 6
+
+
+def test_set_and_unset_validation_and_error_codes(tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+
+    proj = _make_project(tmp_path, "k")
+    assert cli.main(["-g", "projects", "add", str(proj)]) == 0
+    capsys.readouterr()
+
+    assert cli.main(["-g", "projects", "set", "k", "state", "bogus"]) == 2
+    capsys.readouterr()
+    assert cli.main(["-g", "projects", "set", "k", "state", '"bogus"']) == 2
+    capsys.readouterr()
+    assert cli.main(["-g", "projects", "set", "yok", "state", '"active"']) == 1
+    capsys.readouterr()
+
+    code = cli.main(["-g", "projects", "unset", "k", "seen"])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "field not set" in err
+
+    assert cli.main(["-g", "projects", "unset", "yok", "seen"]) == 1
+    capsys.readouterr()
+    assert cli.main(["projects", "set", "k", "state", '"active"']) == 2
+    capsys.readouterr()
+    assert cli.main(["projects", "unset", "k", "state"]) == 2
+    capsys.readouterr()
+
+
+def test_set_unset_and_event_exit_1_documented():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for name in ("commands.md", "commands.tr.md"):
+        with open(os.path.join(root, "docs", name), encoding="utf-8") as fh:
+            lines = [line for line in fh if "projects adopt" in line]
+        assert len(lines) == 1
+        line = lines[0]
+        assert "projects set" in line
+        assert "projects unset" in line
+        assert "`1`" in line

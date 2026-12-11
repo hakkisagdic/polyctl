@@ -1550,6 +1550,9 @@ def _cmd_global_projects(args):
     if subcmd == "add":
         try:
             key, row, added = A.registry_add(args.path)
+        except A.RegistryEventError as exc:
+            print(f"polyctl projects add: {exc}", file=sys.stderr)
+            return 1
         except (ValueError, OSError) as exc:
             print(f"polyctl projects add: {exc}", file=sys.stderr)
             return 2
@@ -1566,11 +1569,51 @@ def _cmd_global_projects(args):
         except KeyError:
             print(f"polyctl projects {subcmd}: unknown project key {args.key!r}", file=sys.stderr)
             return 1
-        except ValueError as exc:
+        except A.RegistryEventError as exc:
+            print(f"polyctl projects {subcmd}: {exc}", file=sys.stderr)
+            return 1
+        except (ValueError, OSError) as exc:
             print(f"polyctl projects {subcmd}: {exc}", file=sys.stderr)
             return 2
         shown = ("true" if value else "false") if isinstance(value, bool) else value
         print(f"{args.key}: {field}={shown}")
+        return 0
+    if subcmd == "set":
+        try:
+            value = json.loads(args.value)
+        except ValueError as exc:
+            print(f"polyctl projects set: invalid JSON value {args.value!r}: {exc}", file=sys.stderr)
+            return 2
+        try:
+            A.registry_set_field(args.key, args.field, value)
+        except KeyError:
+            print(f"polyctl projects set: unknown project key {args.key!r}", file=sys.stderr)
+            return 1
+        except A.RegistryEventError as exc:
+            print(f"polyctl projects set: {exc}", file=sys.stderr)
+            return 1
+        except (ValueError, OSError) as exc:
+            print(f"polyctl projects set: {exc}", file=sys.stderr)
+            return 2
+        shown = ("true" if value else "false") if isinstance(value, bool) else value
+        print(f"{args.key}: {args.field}={shown}")
+        return 0
+    if subcmd == "unset":
+        try:
+            A.registry_unset_field(args.key, args.field)
+        except KeyError:
+            print(f"polyctl projects unset: unknown project key {args.key!r}", file=sys.stderr)
+            return 1
+        except LookupError as exc:
+            print(f"polyctl projects unset: {exc}", file=sys.stderr)
+            return 1
+        except A.RegistryEventError as exc:
+            print(f"polyctl projects unset: {exc}", file=sys.stderr)
+            return 1
+        except (ValueError, OSError) as exc:
+            print(f"polyctl projects unset: {exc}", file=sys.stderr)
+            return 2
+        print(f"{args.key}: unset {args.field}")
         return 0
     if subcmd == "forget":
         try:
@@ -1578,11 +1621,20 @@ def _cmd_global_projects(args):
         except KeyError:
             print(f"polyctl projects forget: unknown project key {args.key!r}", file=sys.stderr)
             return 1
+        except A.RegistryEventError as exc:
+            print(f"polyctl projects forget: {exc}", file=sys.stderr)
+            return 1
+        except (ValueError, OSError) as exc:
+            print(f"polyctl projects forget: {exc}", file=sys.stderr)
+            return 2
         print(f"forgot {args.key}")
         return 0
     if subcmd == "adopt":
         try:
             added = A.registry_adopt(args.path)
+        except A.RegistryEventError as exc:
+            print(f"polyctl projects adopt: {exc}", file=sys.stderr)
+            return 1
         except (ValueError, OSError) as exc:
             print(f"polyctl projects adopt: {exc}", file=sys.stderr)
             return 2

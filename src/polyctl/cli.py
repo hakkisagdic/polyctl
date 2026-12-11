@@ -851,7 +851,7 @@ def build_parser(root=None, prog=None):
     pr_cmd.set_defaults(fn=cmd_projects)
     pr_sub = pr_cmd.add_subparsers(
         dest="projects_cmd",
-        metavar="{list,add,state,tier,manage,unmanage,forget,adopt}",
+        metavar="{list,add,state,tier,manage,unmanage,set,unset,forget,adopt}",
     )
     pr_ls = pr_sub.add_parser("list", help="with -g: list registered projects")
     pr_ls.add_argument("--json", action="store_true", help="print the registry as one JSON document")
@@ -873,6 +873,15 @@ def build_parser(root=None, prog=None):
     pr_um = pr_sub.add_parser("unmanage", help="with -g: mark a project as unmanaged")
     pr_um.add_argument("key", help="registered project key")
     pr_um.set_defaults(fn=cmd_projects)
+    pr_set = pr_sub.add_parser("set", help="with -g: set one optional registry field from JSON")
+    pr_set.add_argument("key", help="registered project key")
+    pr_set.add_argument("field", choices=list(A.REGISTRY_FIELDS), help="optional field name")
+    pr_set.add_argument("value", help="JSON-encoded field value")
+    pr_set.set_defaults(fn=cmd_projects)
+    pr_un = pr_sub.add_parser("unset", help="with -g: remove one optional registry field")
+    pr_un.add_argument("key", help="registered project key")
+    pr_un.add_argument("field", choices=list(A.REGISTRY_FIELDS), help="optional field name")
+    pr_un.set_defaults(fn=cmd_projects)
     pr_fg = pr_sub.add_parser("forget", help="with -g: remove a project from the registry")
     pr_fg.add_argument("key", help="registered project key")
     pr_fg.set_defaults(fn=cmd_projects)

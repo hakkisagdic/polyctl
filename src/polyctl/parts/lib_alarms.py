@@ -644,6 +644,21 @@ def forget_project(root):
 
 REGISTRY_STATES = ("active", "archived", "done")
 REGISTRY_INSTALLS = ("managed", "standalone")
+REGISTRY_FIELDS = ("state", "tier", "managed", "install", "mode", "seen")
+
+
+class RegistryEventError(OSError):
+    """Raised when projects.json was updated, but its `registry-set` event could not be appended."""
+
+    def __init__(self, path, reason=None):
+        self.path = path
+        self.reason = reason or "event write failed"
+        super().__init__(
+            f"the registry changed but the registry-set event was not written to {path}: {self.reason}"
+        )
+
+
+_last_registry_event_error = None
 
 
 def _registry_actor():
@@ -656,6 +671,8 @@ def _registry_actor():
 
 def emit_registry_event(key, old, new, undo, by=None):
     """Append one `registry-set` event to ~/.polyctl/events.jsonl without raising into the caller."""
+    global _last_registry_event_error
+    _last_registry_event_error = None
     path = events_path()
     try:
         from .storage import _exclusive_lock
@@ -685,8 +702,22 @@ def emit_registry_event(key, old, new, undo, by=None):
                 print(f"polyctl: {path} was not held to its bound: {type(exc).__name__}: {exc}", file=sys.stderr)
         return row
     except Exception as exc:
-        print(f"polyctl: the registry-set event was not written to {path}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        reason = f"{type(exc).__name__}: {exc}"
+        _last_registry_event_error = (path, reason)
+        print(f"polyctl: the registry-set event was not written to {path}: {reason}", file=sys.stderr)
         return None
+
+
+def _emit_registry_event_or_raise(key, old, new, undo, by=None):
+    global _last_registry_event_error
+    _last_registry_event_error = None
+    row = emit_registry_event(key, old, new, undo, by=by)
+    if row is None:
+        err = _last_registry_event_error
+        path = err[0] if err else events_path()
+        reason = err[1] if err else "event write failed"
+        raise RegistryEventError(path, reason)
+    return row
 
 
 def _load_registry_raw(path):
@@ -751,15 +782,23 @@ def _validate_registry_field(field, value):
         raise ValueError(f"unknown registry field {field!r}")
 
 
+def _registry_set_command(key, field, value):
+    import shlex
+    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return f"polyctl -g projects set {shlex.quote(key)} {shlex.quote(field)} {shlex.quote(encoded)}"
+
+
+def _registry_unset_command(key, field):
+    import shlex
+    return f"polyctl -g projects unset {shlex.quote(key)} {shlex.quote(field)}"
+
+
 def _forget_undo_command(key, old_row):
     import shlex
     parts = [f"polyctl -g projects add {shlex.quote(str(old_row['root']))}"]
-    if "state" in old_row:
-        parts.append(f"polyctl -g projects state {shlex.quote(key)} {shlex.quote(str(old_row['state']))}")
-    if "tier" in old_row:
-        parts.append(f"polyctl -g projects tier {shlex.quote(key)} {old_row['tier']}")
-    if "managed" in old_row:
-        parts.append(f"polyctl -g projects {'manage' if old_row['managed'] else 'unmanage'} {shlex.quote(key)}")
+    for field in REGISTRY_FIELDS:
+        if field in old_row:
+            parts.append(_registry_set_command(key, field, old_row[field]))
     return " && ".join(parts)
 
 
@@ -787,13 +826,12 @@ def registry_add(path, by=None):
         _write_registry_raw(registry, known)
         did_add = True
     if did_add:
-        emit_registry_event(added_key, None, added_row, f"polyctl -g projects forget {shlex.quote(added_key)}", by=by)
+        _emit_registry_event_or_raise(added_key, None, added_row, f"polyctl -g projects forget {shlex.quote(added_key)}", by=by)
     return added_key, dict(added_row), True
 
 
 def registry_set_field(key, field, value, by=None):
     """Update one optional v2 field on `key` under lock without touching other rows; returns `(old_row, new_row)`."""
-    import shlex
     from .storage import _exclusive_lock
     _validate_registry_field(field, value)
     registry = project_registry_path()
@@ -807,19 +845,34 @@ def registry_set_field(key, field, value, by=None):
         new_row[field] = value
         known[key] = new_row
         _write_registry_raw(registry, known)
-    if field == "state":
-        undo = f"polyctl -g projects state {shlex.quote(key)} {old_row['state']}" if "state" in old_row else f"unset state on {key}"
-    elif field == "tier":
-        undo = f"polyctl -g projects tier {shlex.quote(key)} {old_row['tier']}" if "tier" in old_row else f"unset tier on {key}"
-    elif field == "managed":
-        undo = (
-            f"polyctl -g projects {'manage' if old_row.get('managed') else 'unmanage'} {shlex.quote(key)}"
-            if "managed" in old_row
-            else f"polyctl -g projects {'unmanage' if value else 'manage'} {shlex.quote(key)}"
-        )
+    if field in old_row:
+        undo = _registry_set_command(key, field, old_row[field])
     else:
-        undo = f"restore {key} {field}"
-    emit_registry_event(key, old_row, new_row, undo, by=by)
+        undo = _registry_unset_command(key, field)
+    _emit_registry_event_or_raise(key, old_row, new_row, undo, by=by)
+    return old_row, new_row
+
+
+def registry_unset_field(key, field, by=None):
+    """Remove one optional v2 field from `key` under lock without touching other rows; returns `(old_row, new_row)`."""
+    from .storage import _exclusive_lock
+    if field not in REGISTRY_FIELDS:
+        raise ValueError(f"unknown registry field {field!r}")
+    registry = project_registry_path()
+    with _exclusive_lock(registry + ".lock"):
+        known = _load_registry_raw(registry)
+        row = known.get(key)
+        if not isinstance(row, dict) or not row.get("root"):
+            raise KeyError(key)
+        if field not in row:
+            raise LookupError(f"field not set: {field} on {key}")
+        old_row = dict(row)
+        new_row = dict(old_row)
+        del new_row[field]
+        known[key] = new_row
+        _write_registry_raw(registry, known)
+    undo = _registry_set_command(key, field, old_row[field])
+    _emit_registry_event_or_raise(key, old_row, new_row, undo, by=by)
     return old_row, new_row
 
 
@@ -834,7 +887,7 @@ def registry_forget(key, by=None):
             raise KeyError(key)
         old_row = dict(known.pop(key))
         _write_registry_raw(registry, known)
-    emit_registry_event(key, old_row, None, _forget_undo_command(key, old_row), by=by)
+    _emit_registry_event_or_raise(key, old_row, None, _forget_undo_command(key, old_row), by=by)
     return old_row
 
 
@@ -896,7 +949,7 @@ def registry_adopt(tree_path, by=None):
         if added:
             _write_registry_raw(registry, known)
     for key, new_row in added:
-        emit_registry_event(key, None, new_row, f"polyctl -g projects forget {shlex.quote(key)}", by=by)
+        _emit_registry_event_or_raise(key, None, new_row, f"polyctl -g projects forget {shlex.quote(key)}", by=by)
     return added
 
 
