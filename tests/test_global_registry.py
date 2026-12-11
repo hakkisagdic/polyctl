@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -253,3 +254,94 @@ def test_list_reports_unreadable_registry_and_exits_2(pinned_home, capsys, conte
 def test_list_without_registry_file_still_says_no_projects(pinned_home, capsys):
     assert cli.main(["-g", "projects", "list"]) == 0
     assert "No registered projects." in capsys.readouterr().out
+
+
+def test_adopt_stops_when_dir_limit_exceeded_without_writing_registry(tmp_path, pinned_home, monkeypatch, capsys):
+    monkeypatch.setattr(A, "ADOPT_MAX_DIRS", 50)
+    tree = tmp_path / "wide"
+    for i in range(60):
+        (tree / f"d{i:02d}").mkdir(parents=True)
+
+    reg = pinned_home / ".polyctl" / "projects.json"
+    events_path = pinned_home / ".polyctl" / "events.jsonl"
+
+    start = time.monotonic()
+    code = cli.main(["-g", "projects", "adopt", str(tree)])
+    elapsed = time.monotonic() - start
+    captured = capsys.readouterr()
+
+    assert code == 2
+    assert "narrower path" in captured.err
+    assert "50" in captured.err
+    assert elapsed < 5.0
+    assert not reg.exists()
+    assert not events_path.exists()
+
+    existing_proj = _make_project(tmp_path, "existing-proj", marker=True)
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    existing_bytes = json.dumps(
+        {"existing-proj": {"root": os.path.realpath(str(existing_proj)), "at": 100}},
+        indent=2,
+    ).encode("utf-8")
+    reg.write_bytes(existing_bytes)
+
+    (tree / "d00" / ".polyctl-project").write_text("polyctl-project-v1\n", encoding="utf-8")
+
+    code = cli.main(["-g", "projects", "adopt", str(tree)])
+    captured = capsys.readouterr()
+
+    assert code == 2
+    assert "narrower path" in captured.err
+    assert reg.read_bytes() == existing_bytes
+    assert _read_events(pinned_home) == []
+
+
+def test_adopt_respects_max_depth_and_finds_root_marker(tmp_path, pinned_home, monkeypatch, capsys):
+    at_root = _make_project(tmp_path, "at-root", marker=True)
+    assert cli.main(["-g", "projects", "adopt", str(at_root)]) == 0
+    capsys.readouterr()
+    reg = A.project_registry()
+    assert "at-root" in reg
+    assert reg["at-root"]["root"] == os.path.realpath(str(at_root))
+
+    tree_ok = tmp_path / "ok"
+    proj3 = _make_project(tree_ok / "a" / "b", "proj-d3", marker=True)
+    assert cli.main(["-g", "projects", "adopt", str(tree_ok)]) == 0
+    capsys.readouterr()
+    reg = A.project_registry()
+    assert "proj-d3" in reg
+    assert reg["proj-d3"]["root"] == os.path.realpath(str(proj3))
+
+    tree_deep = tmp_path / "deep"
+    _make_project(tree_deep / "d1" / "d2" / "d3" / "d4" / "d5" / "d6" / "d7", "proj-d8", marker=True)
+    assert cli.main(["-g", "projects", "adopt", str(tree_deep)]) == 0
+    out = capsys.readouterr().out
+    assert "adopted 0 project(s)" in out
+    assert "proj-d8" not in A.project_registry()
+
+    monkeypatch.setattr(A, "ADOPT_MAX_DEPTH", 2)
+    tree_bound = tmp_path / "bound"
+    proj2 = _make_project(tree_bound / "l1", "proj-d2", marker=True)
+    _make_project(tree_bound / "l1" / "l2", "proj-d3-over", marker=True)
+
+    start = time.monotonic()
+    code = cli.main(["-g", "projects", "adopt", str(tree_bound)])
+    elapsed = time.monotonic() - start
+    capsys.readouterr()
+
+    assert code == 0
+    assert elapsed < 5.0
+    reg = A.project_registry()
+    assert "proj-d2" in reg
+    assert reg["proj-d2"]["root"] == os.path.realpath(str(proj2))
+    assert "proj-d3-over" not in reg
+
+
+def test_adopt_docs_mention_depth_and_dir_limits():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for name in ("commands.md", "commands.tr.md"):
+        with open(os.path.join(root, "docs", name), encoding="utf-8") as fh:
+            lines = [line for line in fh if "projects adopt" in line]
+        assert len(lines) == 1
+        assert "6" in lines[0]
+        assert "20000" in lines[0]

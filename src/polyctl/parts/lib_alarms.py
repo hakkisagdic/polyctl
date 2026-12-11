@@ -838,6 +838,10 @@ def registry_forget(key, by=None):
     return old_row
 
 
+ADOPT_MAX_DEPTH = 6
+ADOPT_MAX_DIRS = 20000
+
+
 def registry_adopt(tree_path, by=None):
     """Discover and register every `.polyctl-project` directory under `tree_path` without scanning `$HOME`."""
     import shlex
@@ -846,19 +850,31 @@ def registry_adopt(tree_path, by=None):
     if not os.path.isdir(expanded):
         raise ValueError(f"not a directory: {tree_path}")
     tree_real = os.path.realpath(expanded)
+    tree_prefix = tree_real if tree_real.endswith(os.sep) else tree_real + os.sep
+    max_depth = ADOPT_MAX_DEPTH
+    max_dirs = ADOPT_MAX_DIRS
     discovered = []
     seen_dirs = set()
+    visited = 0
     for dirpath, dirnames, filenames in os.walk(tree_real, topdown=True, followlinks=False):
-        dirnames[:] = sorted(
-            d for d in dirnames
-            if d not in (".git", "node_modules", ".venv", "__pycache__") and not os.path.islink(os.path.join(dirpath, d))
-        )
+        visited += 1
+        if visited > max_dirs:
+            raise ValueError(f"scan stopped after {max_dirs} directories under {tree_real}: name a narrower path")
+        rel = os.path.relpath(dirpath, tree_real)
+        depth = 0 if rel == os.curdir else rel.count(os.sep) + 1
+        if depth >= max_depth:
+            dirnames[:] = []
+        else:
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d not in (".git", "node_modules", ".venv", "__pycache__") and not os.path.islink(os.path.join(dirpath, d))
+            )
         if ".polyctl-project" in filenames:
             marker = os.path.join(dirpath, ".polyctl-project")
             if os.path.islink(marker):
                 continue
             cand_real = os.path.realpath(dirpath)
-            if cand_real != tree_real and not cand_real.startswith(tree_real + os.sep):
+            if cand_real != tree_real and not cand_real.startswith(tree_prefix):
                 continue
             if cand_real not in seen_dirs:
                 seen_dirs.add(cand_real)
