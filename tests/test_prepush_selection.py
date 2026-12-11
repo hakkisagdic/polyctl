@@ -7,8 +7,10 @@ choosing nothing where every test may move.
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".githooks", "changed_tests.py")
+HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".githooks", "pre-push")
 ZERO = "0" * 40
 
 
@@ -84,3 +86,31 @@ def test_a_deleted_ref_pushes_nothing_to_test(tmp_path):
                             check=True)
 
     assert result.stdout.split() == []
+
+
+def test_the_hook_says_pytest_is_missing_instead_of_tests_failed(tmp_path):
+    """A worktree has no .venv, so the hook may fall back to a python3 without pytest.
+
+    The suite did not fail - it never ran - so the hook must name pytest and the uv step, never "tests failed".
+    """
+    root, base = _repo(tmp_path)
+    hook = root / ".githooks" / "pre-push"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(Path(HOOK).read_text(encoding="utf-8"), encoding="utf-8")
+    hook.chmod(0o755)
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    # A python3 with no pytest: `-c "import pytest"` fails.
+    fake_python = fake_bin / "python3"
+    fake_python.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    fake_python.chmod(0o755)
+    env = dict(os.environ, PATH=os.pathsep.join([str(fake_bin), os.environ.get("PATH", "")]))
+
+    result = subprocess.run(["sh", ".githooks/pre-push"], check=False, cwd=str(root), input=f"refs/heads/main {base} "
+                            f"refs/heads/main {base}\n", capture_output=True, text=True, env=env)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "pytest" in output
+    assert "uv sync" in output
+    assert "tests failed" not in output
