@@ -12,19 +12,10 @@ if [ -x .venv/bin/python ]; then
   PY=.venv/bin/python
 elif [ -x .venv/Scripts/python.exe ]; then
   PY=.venv/Scripts/python.exe
+elif command -v python3 >/dev/null 2>&1; then
+  PY=python3
 else
-  # A worktree has no .venv of its own, but the main checkout of the same repository may.
-  common_dir=$(git rev-parse --git-common-dir 2>/dev/null)
-  main_root=$(dirname "$common_dir" 2>/dev/null)
-  if [ -n "$common_dir" ] && [ -x "$main_root/.venv/bin/python" ]; then
-    PY=$main_root/.venv/bin/python
-  elif [ -n "$common_dir" ] && [ -x "$main_root/.venv/Scripts/python.exe" ]; then
-    PY=$main_root/.venv/Scripts/python.exe
-  elif command -v python3 >/dev/null 2>&1; then
-    PY=python3
-  else
-    PY=python
-  fi
+  PY=python
 fi
 # The tests cannot run without pytest, and a fallback python3 often has none. Say that
 # plainly instead of reporting a test failure that never happened.

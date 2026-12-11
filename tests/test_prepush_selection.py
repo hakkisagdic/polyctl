@@ -89,7 +89,7 @@ def test_a_deleted_ref_pushes_nothing_to_test(tmp_path):
 
 
 def test_the_hook_says_pytest_is_missing_instead_of_tests_failed(tmp_path):
-    """A worktree has no .venv, so the hook may fall back to a python3 without pytest.
+    """A worktree has no .venv, so the hook uses a python3 from PATH that may have no pytest.
 
     The suite did not fail - it never ran - so the hook must name pytest and the uv step, never "tests failed".
     """
@@ -114,3 +114,37 @@ def test_the_hook_says_pytest_is_missing_instead_of_tests_failed(tmp_path):
     assert "pytest" in output
     assert "uv sync" in output
     assert "tests failed" not in output
+
+
+def test_the_hook_does_not_use_the_main_checkouts_venv_from_a_worktree(tmp_path):
+    """A worktree has no .venv. Falling back to the main checkout's would test the main checkout's code.
+
+    The main checkout has polyctl installed editable, so its Python imports src from the main root, not the worktree;
+    subprocess tests would then exercise the wrong tree. The hook must use the PATH's python3 instead.
+    """
+    main = tmp_path / "main"
+    main.mkdir()
+    _git(main, "init", "-q")
+    _write(main, ".githooks/pre-push", Path(HOOK).read_text(encoding="utf-8"))
+    _git(main, "add", "-A")
+    _git(main, "commit", "-q", "-m", "base")
+    marker = tmp_path / "main-venv-used"
+    main_python = main / ".venv" / "bin" / "python"
+    main_python.parent.mkdir(parents=True)
+    main_python.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", encoding="utf-8")
+    main_python.chmod(0o755)
+    worktree = tmp_path / "wt"
+    _git(main, "worktree", "add", "-q", str(worktree), "-b", "slice", "HEAD")
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    fake_python = fake_bin / "python3"
+    fake_python.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    fake_python.chmod(0o755)
+    env = dict(os.environ, PATH=os.pathsep.join([str(fake_bin), os.environ.get("PATH", "")]))
+
+    result = subprocess.run(["sh", ".githooks/pre-push"], check=False, cwd=str(worktree), input="",
+                            capture_output=True, text=True, env=env)
+
+    assert not marker.exists(), "the hook used the main checkout's .venv from a worktree"
+    assert result.returncode != 0
+    assert "pytest" in result.stdout + result.stderr
