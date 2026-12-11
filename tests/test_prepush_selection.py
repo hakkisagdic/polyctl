@@ -116,6 +116,74 @@ def test_the_hook_says_pytest_is_missing_instead_of_tests_failed(tmp_path):
     assert "tests failed" not in output
 
 
+def _hook_repo(tmp_path):
+    """A repo with the real hook and a fake python3 on PATH that records each call."""
+    root = tmp_path / "hook-repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    hook = root / ".githooks" / "pre-push"
+    hook.parent.mkdir(parents=True)
+    hook.write_text(Path(HOOK).read_text(encoding="utf-8"), encoding="utf-8")
+    hook.chmod(0o755)
+    _write(root, "tests/test_clock.py", "\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    base = _git(root, "rev-parse", "HEAD")
+    fake_bin = tmp_path / "hook-bin"
+    fake_bin.mkdir()
+    calls = tmp_path / "python-calls.log"
+    fake_python = fake_bin / "python3"
+    fake_python.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{calls}'\nexit 0\n", encoding="utf-8")
+    fake_python.chmod(0o755)
+    return root, base, fake_bin, calls
+
+
+def _run_hook(root, fake_bin, refs):
+    env = dict(os.environ, PATH=os.pathsep.join([str(fake_bin), os.environ.get("PATH", "")]))
+    return subprocess.run(["sh", ".githooks/pre-push"], check=False, cwd=str(root), input=refs,
+                          capture_output=True, text=True, env=env)
+
+
+def _ran_pytest(calls):
+    if not calls.exists():
+        return False
+    return any("-m pytest" in line for line in calls.read_text(encoding="utf-8").splitlines())
+
+
+def test_a_push_that_only_deletes_refs_runs_no_tests(tmp_path):
+    """A delete pushes no commit, so there is nothing for the suite to guard."""
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+    refs = f"(delete) {ZERO} refs/heads/gone {base}\n(delete) {ZERO} refs/heads/gone-too {base}\n"
+
+    result = _run_hook(root, fake_bin, refs)
+
+    assert result.returncode == 0
+    assert "pre-push: only deletions, no tests to run" in result.stdout
+    assert not _ran_pytest(calls)
+
+
+def test_a_deletion_plus_an_update_still_runs_the_tests(tmp_path):
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+    tip = "a" * 40
+    refs = f"(delete) {ZERO} refs/heads/gone {base}\nrefs/heads/main {tip} refs/heads/main {base}\n"
+
+    result = _run_hook(root, fake_bin, refs)
+
+    assert result.returncode == 0
+    assert "only deletions" not in result.stdout
+    assert _ran_pytest(calls)
+
+
+def test_an_empty_stdin_still_runs_the_tests(tmp_path):
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+
+    result = _run_hook(root, fake_bin, "")
+
+    assert result.returncode == 0
+    assert "only deletions" not in result.stdout
+    assert _ran_pytest(calls)
+
+
 def test_the_hook_does_not_use_the_main_checkouts_venv_from_a_worktree(tmp_path):
     """A worktree has no .venv. Falling back to the main checkout's would test the main checkout's code.
 

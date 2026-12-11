@@ -8,6 +8,32 @@
 # repository's config flipped to bare=true before this line existed.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
 cd "$(git rev-parse --show-toplevel)" || exit 1
+# The refs being pushed come on standard input, once. Read them before choosing a Python:
+# a push that only deletes refs carries no commit, so there is nothing to install pytest for,
+# let alone run the suite for.
+refs=$(cat)
+# Every deletion line names the zero sha as its local sha. When that is true of all of them,
+# the push removes refs and touches no code; exit without spending the half hour.
+if [ -n "$refs" ]; then
+  only_deletions=1
+  while IFS= read -r line; do
+    case $line in
+      "") continue ;;
+    esac
+    sha=${line#* }
+    sha=${sha%% *}
+    if [ "$sha" != "0000000000000000000000000000000000000000" ]; then
+      only_deletions=0
+      break
+    fi
+  done <<EOF
+$refs
+EOF
+  if [ "$only_deletions" = 1 ]; then
+    echo "pre-push: only deletions, no tests to run"
+    exit 0
+  fi
+fi
 if [ -x .venv/bin/python ]; then
   PY=.venv/bin/python
 elif [ -x .venv/Scripts/python.exe ]; then
@@ -23,8 +49,6 @@ if ! "$PY" -c "import pytest" >/dev/null 2>&1; then
   echo "pre-push: pytest is not installed for $PY; run \`uv sync --extra dev\` (or create .venv) first" >&2
   exit 1
 fi
-# The refs being pushed come on standard input, once.
-refs=$(cat)
 # The suite took half an hour in one process. Where pytest-xdist is installed (the dev
 # extra) it runs in POLYCTL_PREPUSH_WORKERS processes, 4 unless set, and 0 keeps one; each
 # process gets a home and a PATH of its own from tests/conftest.py, as one process does.
