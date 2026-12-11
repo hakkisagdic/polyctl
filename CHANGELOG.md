@@ -12,6 +12,12 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-11
+
+### Fixes
+
+- `polyctl archon gate` asks for no review in a lite project: after verification it commits with plain git, since `polyctl commit` has no gate to commit through in lite mode. A `--review ID` given in lite is still checked, a project whose config says lite without a person's recorded opt-in stays full, and full mode still refuses to commit without a finished review. Every JSON line after the mode is read carries `mode` (2857444).
+
 ## [0.8.1] - 2026-12-11
 
 ### New commands
@@ -758,7 +764,8 @@ backlog row it closed.
 
 - The first release: attach to a coding agent already running, watch it, restart it when it stalls, run its gates independently, and decide from that evidence what may be committed (7fb15cf).
 
-[Unreleased]: https://github.com/hakkisagdic/polyctl/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/hakkisagdic/polyctl/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/hakkisagdic/polyctl/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/hakkisagdic/polyctl/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/hakkisagdic/polyctl/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/hakkisagdic/polyctl/compare/v0.6.0...v0.7.0
