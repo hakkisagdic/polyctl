@@ -273,7 +273,11 @@ def _is_git_worktree_root(path):
 
 
 def cmd_archon_gate(cfg, args):
-    """Run verify, review pin check, commit-ok, and commit inside `--worktree DIR`."""
+    """Run verify, review pin check, commit-ok, and commit inside `--worktree DIR`.
+
+    A review is demanded unless the project is in lite mode (a person's opt-in
+    recorded); lite asks for no review and commits with plain git after verify. A `--review ID` is checked in any mode.
+    """
     message = getattr(args, "message", None)
     if not str(message or "").strip():
         return _emit({"ok": False, "error": "commit message must not be empty"}, EXIT_USAGE)
@@ -312,12 +316,15 @@ def cmd_archon_gate(cfg, args):
         return _emit({"ok": False, "refused": "staged", "detail": str(exc)}, EXIT_REFUSED)
 
     # 3. Check review pin without starting any reviewer actor.
+    mode = cli.project_mode(wt_cfg)
     try:
         work_profile = A.active_work_profile(wt_cfg)
     except ValueError as exc:
-        return _emit({"ok": False, "refused": "commit-ok", "detail": str(exc)}, EXIT_REFUSED)
+        return _emit({"ok": False, "refused": "commit-ok", "detail": str(exc), "mode": mode}, EXIT_REFUSED)
 
-    review_required = F.enabled(wt_cfg, "review") or work_profile["reviewer_families"] == 2
+    review_required = mode != "lite" and (
+        F.enabled(wt_cfg, "review") or work_profile["reviewer_families"] == 2
+    )
     review_id = getattr(args, "review", None)
     if review_required and not review_id:
         return _emit(
@@ -325,6 +332,7 @@ def cmd_archon_gate(cfg, args):
                 "ok": False,
                 "refused": "review",
                 "detail": "profile requires a review; pass --review ID",
+                "mode": mode,
             },
             EXIT_REFUSED,
         )
@@ -332,7 +340,12 @@ def cmd_archon_gate(cfg, args):
         state = cli._review_state(worktree, review_id)
         if not state:
             return _emit(
-                {"ok": False, "refused": "review", "detail": f"no submitted review {review_id}"},
+                {
+                    "ok": False,
+                    "refused": "review",
+                    "detail": f"no submitted review {review_id}",
+                    "mode": mode,
+                },
                 EXIT_REFUSED,
             )
         if state.get("state") != "finished":
@@ -341,6 +354,7 @@ def cmd_archon_gate(cfg, args):
                     "ok": False,
                     "refused": "review",
                     "detail": f"{review_id} is {state.get('state')}, not finished",
+                    "mode": mode,
                 },
                 EXIT_REFUSED,
             )
@@ -350,40 +364,49 @@ def cmd_archon_gate(cfg, args):
                     "ok": False,
                     "refused": "review",
                     "detail": f"staged tree does not match review {review_id}",
+                    "mode": mode,
                 },
                 EXIT_REFUSED,
             )
 
-    # 4. Grant commit authority via `commit-ok --verify`.
-    rc_ok, out_ok = _capture_call(
-        cli.cmd_commit_ok,
-        wt_cfg,
-        SimpleNamespace(verify=True, profile=profile, review=review_id, by=None, ask=False, digest=None),
-    )
-    if rc_ok != 0:
-        detail = _compact_detail(out_ok) or "commit-ok refused"
-        lowered = detail.lower()
-        if review_required and ("review" in lowered or "capability matrix" in lowered):
-            step = "review"
-        elif "verification" in lowered:
-            step = "verify"
-        else:
-            step = "commit-ok"
-        return _emit({"ok": False, "refused": step, "detail": detail}, EXIT_REFUSED)
-
-    # 5. Commit the granted tree via `polyctl commit`.
-    rc_commit, out_commit = _capture_call(
-        cli.cmd_commit, wt_cfg, SimpleNamespace(message=message, file=None)
-    )
-    if rc_commit != 0:
-        return _emit(
-            {"ok": False, "refused": "commit", "detail": _compact_detail(out_commit) or "commit refused"},
-            EXIT_REFUSED,
+    if mode == "lite":
+        # Lite: nothing is enforced and `polyctl commit` refuses, so verify then plain git commit.
+        done = _git_run(worktree, "commit", "-q", "-m", message, timeout=120)
+        if done.returncode != 0:
+            detail = _compact_detail(done.stderr or done.stdout) or "commit refused"
+            return _emit({"ok": False, "refused": "commit", "detail": detail, "mode": mode}, EXIT_REFUSED)
+    else:
+        # 4. Grant commit authority via `commit-ok --verify`.
+        rc_ok, out_ok = _capture_call(
+            cli.cmd_commit_ok,
+            wt_cfg,
+            SimpleNamespace(verify=True, profile=profile, review=review_id, by=None, ask=False, digest=None),
         )
+        if rc_ok != 0:
+            detail = _compact_detail(out_ok) or "commit-ok refused"
+            lowered = detail.lower()
+            if review_required and ("review" in lowered or "capability matrix" in lowered):
+                step = "review"
+            elif "verification" in lowered:
+                step = "verify"
+            else:
+                step = "commit-ok"
+            return _emit({"ok": False, "refused": step, "detail": detail, "mode": mode}, EXIT_REFUSED)
+
+        # 5. Commit the granted tree via `polyctl commit`.
+        rc_commit, out_commit = _capture_call(
+            cli.cmd_commit, wt_cfg, SimpleNamespace(message=message, file=None)
+        )
+        if rc_commit != 0:
+            return _emit(
+                {"ok": False, "refused": "commit", "detail": _compact_detail(out_commit) or "commit refused", "mode": mode},
+                EXIT_REFUSED,
+            )
+
 
     head_proc = _git_run(worktree, "rev-parse", "HEAD")
     sha = head_proc.stdout.strip() if head_proc.returncode == 0 else None
-    payload = {"ok": True, "sha": sha, "worktree": worktree}
+    payload = {"ok": True, "sha": sha, "worktree": worktree, "mode": mode}
     if review_id:
         payload["review"] = review_id
     if profile:

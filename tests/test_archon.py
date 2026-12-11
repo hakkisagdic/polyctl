@@ -292,6 +292,92 @@ def test_gate_review_requirement_and_pin(tmp_path, monkeypatch, capsys):
     assert subprocess.check_output([GIT, "-C", str(repo), "rev-list", "--count", "HEAD"], text=True).strip() == count_before
 
 
+def _stage_file(repo):
+    (repo / "mod.py").write_text("z = 3\n", encoding="utf-8")
+    subprocess.run([GIT, "add", "mod.py"], cwd=repo, check=True)
+
+
+def _commit_count(repo):
+    return subprocess.check_output([GIT, "-C", str(repo), "rev-list", "--count", "HEAD"], text=True).strip()
+
+
+def test_gate_lite_asks_for_no_review(tmp_path, monkeypatch, capsys):
+    _isolate_home(tmp_path, monkeypatch)
+    repo, _ = _make_adopted_repo(
+        tmp_path, "lite-repo", gate_cmd=f'"{sys.executable}" -c "pass"', review_enabled=True
+    )
+    assert cli.main(["-C", str(repo), "mode", "lite", "--by", "Ada"]) == 0
+    cfg = dict(A.load_config(str(repo)), root=str(repo))
+    assert cli.project_mode(cfg) == "lite"
+    _stage_file(repo)
+    count_before = int(_commit_count(repo))
+    capsys.readouterr()
+
+    code = cli.main(["archon", "gate", "--worktree", str(repo), "-m", "lite commit"])
+    payload = _parse_one_json_line(capsys.readouterr().out)
+    assert code == 0
+    assert payload["ok"] is True
+    assert payload["mode"] == "lite"
+    assert int(_commit_count(repo)) == count_before + 1
+    assert subprocess.check_output([GIT, "-C", str(repo), "log", "-1", "--format=%s"], text=True).strip() == "lite commit"
+
+
+def test_gate_lite_still_checks_a_given_review_pin(tmp_path, monkeypatch, capsys):
+    _isolate_home(tmp_path, monkeypatch)
+    repo, _ = _make_adopted_repo(
+        tmp_path, "lite-pin-repo", gate_cmd=f'"{sys.executable}" -c "pass"', review_enabled=True
+    )
+    assert cli.main(["-C", str(repo), "mode", "lite", "--by", "Ada"]) == 0
+    _stage_file(repo)
+    count_before = _commit_count(repo)
+    capsys.readouterr()
+
+    code = cli.main(["archon", "gate", "--worktree", str(repo), "-m", "bad pin", "--review", "R-99999"])
+    payload = _parse_one_json_line(capsys.readouterr().out)
+    assert code == 3
+    assert payload["refused"] == "review"
+    assert payload["mode"] == "lite"
+    assert _commit_count(repo) == count_before
+
+
+def test_gate_lite_in_config_without_opt_in_is_full_and_needs_review(tmp_path, monkeypatch, capsys):
+    _isolate_home(tmp_path, monkeypatch)
+    repo, _ = _make_adopted_repo(
+        tmp_path, "hand-lite-repo", gate_cmd=f'"{sys.executable}" -c "pass"', review_enabled=True
+    )
+    cfg_path = repo / ".polyctl" / "config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg["mode"] = "lite"
+    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    _stage_file(repo)
+    count_before = _commit_count(repo)
+    capsys.readouterr()
+
+    code = cli.main(["archon", "gate", "--worktree", str(repo), "-m", "no opt-in"])
+    payload = _parse_one_json_line(capsys.readouterr().out)
+    assert code == 3
+    assert payload["refused"] == "review"
+    assert payload["mode"] == "full"
+    assert _commit_count(repo) == count_before
+
+
+def test_gate_full_without_review_is_refused(tmp_path, monkeypatch, capsys):
+    _isolate_home(tmp_path, monkeypatch)
+    repo, _ = _make_adopted_repo(
+        tmp_path, "full-repo", gate_cmd=f'"{sys.executable}" -c "pass"', review_enabled=True
+    )
+    _stage_file(repo)
+    count_before = _commit_count(repo)
+    capsys.readouterr()
+
+    code = cli.main(["archon", "gate", "--worktree", str(repo), "-m", "full no review"])
+    payload = _parse_one_json_line(capsys.readouterr().out)
+    assert code == 3
+    assert payload["refused"] == "review"
+    assert payload["mode"] == "full"
+    assert _commit_count(repo) == count_before
+
+
 def test_gate_nothing_staged_and_invalid_worktree(tmp_path, monkeypatch, capsys):
     _isolate_home(tmp_path, monkeypatch)
     repo, _ = _make_adopted_repo(
