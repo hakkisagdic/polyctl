@@ -795,17 +795,29 @@ def _registry_unset_command(key, field):
 
 def _forget_undo_command(key, old_row):
     import shlex
-    parts = [f"polyctl -g projects add {shlex.quote(str(old_row['root']))}"]
+    parts = [f"polyctl -g projects add {shlex.quote(str(old_row['root']))} {shlex.quote('--key=' + key)}"]
+    at = old_row.get("at")
+    if isinstance(at, int) and not isinstance(at, bool):
+        parts[0] += f" --at {at}"
     for field in REGISTRY_FIELDS:
         if field in old_row:
             parts.append(_registry_set_command(key, field, old_row[field]))
     return " && ".join(parts)
 
 
-def registry_add(path, by=None):
-    """Register `path` in projects.json under its lock, emitting `registry-set`; returns `(key, row, added)`."""
+def registry_add(path, by=None, key=None, at=None):
+    """Register `path` in projects.json under its lock, emitting `registry-set`; returns `(key, row, added)`.
+
+    `key` and `at` bring a forgotten row back under what it was recorded as: a bare `add` picks the key
+    again and stamps the current time. A key another project holds, or a root registered under another
+    key, is refused before anything is written.
+    """
     import shlex
     from .storage import _exclusive_lock
+    if key is not None and not _usable_key(key):
+        raise ValueError(f"invalid project key {key!r}")
+    if at is not None and (isinstance(at, bool) or not isinstance(at, int)):
+        raise ValueError(f"invalid registration time {at!r}; expected integer seconds")
     expanded = os.path.expanduser(str(path))
     if not os.path.isdir(expanded):
         raise ValueError(f"not a directory: {path}")
@@ -819,9 +831,17 @@ def registry_add(path, by=None):
             None,
         )
         if existing is not None:
-            return existing[0], dict(existing[1]), False
-        added_key = _choose_registry_key(known, real)
-        added_row = {"root": real, "at": int(time.time())}
+            if key is None or existing[0] == key:
+                return existing[0], dict(existing[1]), False
+            raise ValueError(f"{real} is already registered as {existing[0]}, not {key}")
+        if key is not None:
+            holder = next((name for name in known if name.lower() == key.lower()), None)
+            if holder is not None:
+                raise ValueError(f"project key {holder} is already taken")
+            added_key = key
+        else:
+            added_key = _choose_registry_key(known, real)
+        added_row = {"root": real, "at": at if at is not None else int(time.time())}
         known[added_key] = added_row
         _write_registry_raw(registry, known)
         did_add = True

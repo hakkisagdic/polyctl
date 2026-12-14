@@ -12,6 +12,10 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ## [Unreleased]
 
+### Fixes
+
+- The undo of `polyctl -g projects forget` brings the row back under its recorded key and registration time; before, a project whose key had a collision suffix came back under another key and its fields were lost or written to another project (FAB-4759).
+
 ## [0.8.2] - 2026-12-11
 
 ### Fixes

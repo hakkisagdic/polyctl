@@ -1549,7 +1549,7 @@ def _cmd_global_projects(args):
         return 0
     if subcmd == "add":
         try:
-            key, row, added = A.registry_add(args.path)
+            key, row, added = A.registry_add(args.path, key=getattr(args, "key", None), at=getattr(args, "at", None))
         except A.RegistryEventError as exc:
             print(f"polyctl projects add: {exc}", file=sys.stderr)
             return 1
