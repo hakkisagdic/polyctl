@@ -226,7 +226,7 @@ def cmd_gain(cfg, args):
         _gain_show(project, args)
     if getattr(args, "all", False) and len(projects) > 1:
         total = _gain_totals(projects)
-        print(f"\n{b}total{reset}      {total['slices']} slice(s) · {_gain_number(total['spend'])} spent in "
+        print(f"\n{C['b']}total{C['reset']}      {total['slices']} slice(s) · {_gain_number(total['spend'])} spent in "
               f"{total['turns']} turn(s)")
     return 0
 

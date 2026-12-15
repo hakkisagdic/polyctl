@@ -168,3 +168,106 @@ def test_gain_validates_the_evidence_chain_and_shows_whether_a_run_still_vouches
     out = capsys.readouterr().out
     assert "cannot read .polyctl/ledger/platform-runs.jsonl" in out and "broken hash chain" in out
     assert "windows green" not in out
+
+
+def _make_project(tmp_path, name):
+    root = tmp_path / name
+    root.mkdir()
+    git = A.git_binary()
+    subprocess.run([git, "init", "-q"], cwd=root, check=True)
+    subprocess.run([git, "config", "user.email", "t@t"], cwd=root, check=True)
+    subprocess.run([git, "config", "user.name", "t"], cwd=root, check=True)
+    (root / ".polyctl-project").write_bytes(b"polyctl-project-v1\n")
+    subprocess.run([git, "add", ".polyctl-project"], cwd=root, check=True)
+    subprocess.run([git, "-c", "core.hooksPath=", "commit", "-q", "-m", "init"], cwd=root, check=True)
+    (root / ".polyctl").mkdir()
+    (root / ".polyctl" / "ledger").mkdir()
+    cfg = {"project": name, "mailbox": "agent-mail", "reviews": "semantic-review",
+           "implementer": {"adapter": "kiro", "session": "s1", "name": "kiro"},
+           "architect": {"name": "fable", "argv": ["claude", "-p", "{prompt}"]}}
+    (root / ".polyctl" / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    (root / ".polyctl" / "board.md").write_text(
+        "# Board\n\n## running\n\n## blocked\n\n## queued\n\n## inbox\n\n## verified\n\n## done\n",
+        encoding="utf-8",
+    )
+    (root / "agent-mail").mkdir()
+    (root / "semantic-review").mkdir()
+    return dict(cfg, root=str(root))
+
+
+def test_gain_all_prints_projects_and_total_line_with_palette(project, tmp_path, monkeypatch, capsys):
+    second = _make_project(tmp_path, "other")
+    _landed(project)
+    _landed(second)
+
+    now = time.time()
+    proj_records = []
+    _turn(proj_records, now - 3600, 4.0, ("fs_read", {"path": "src/a.py"}))
+    _turn(proj_records, now - 60, 2.0, ("fs_write", {"path": "src/a.py", "text": "x = 1"}))
+    proj_transcript = tmp_path / "proj-transcript.jsonl"
+    proj_transcript.write_text("".join(json.dumps(r) + "\n" for r in proj_records), encoding="utf-8")
+
+    other_records = []
+    _turn(other_records, now - 120, 4.0, ("fs_read", {"path": "src/b.py"}))
+    other_transcript = tmp_path / "other-transcript.jsonl"
+    other_transcript.write_text("".join(json.dumps(r) + "\n" for r in other_records), encoding="utf-8")
+
+    by_root = {
+        os.path.realpath(project["root"]): str(proj_transcript),
+        os.path.realpath(second["root"]): str(other_transcript),
+    }
+    monkeypatch.setattr(A, "session_paths", lambda cfg: (by_root.get(os.path.realpath(cfg["root"])), None))
+    monkeypatch.setattr(A, "recall_roots", lambda root=None: [("proj", project["root"]), ("other", second["root"])])
+    monkeypatch.setattr(A, "terminal", lambda stream=None: True)
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert cli.cmd_gain(project, _args(all=True)) == 0
+    out = capsys.readouterr().out
+    assert "polyctl gain · proj" in out and "polyctl gain · other" in out
+    assert "\033[1mtotal\033[0m" in out
+    assert "2 slice(s) · 10 spent in 3 turn(s)" in out
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert cli.cmd_gain(project, _args(all=True)) == 0
+    out = capsys.readouterr().out
+    assert "total" in out
+    assert "2 slice(s) · 10 spent in 3 turn(s)" in out
+    assert "\033[" not in out
+
+    assert cli.cmd_gain(project, _args(all=True, json=True)) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [row["project"] for row in payload["projects"]] == ["proj", "other"]
+    assert payload["total"] == {"slices": 2, "spend": 10.0, "turns": 3}
+    assert not any(isinstance(value, str) and "\x1b[" in value for value in json.dumps(payload).split('"'))
+
+
+def test_gain_all_reports_unreadable_secondary_project_and_prints_total(project, tmp_path, monkeypatch, capsys):
+    _landed(project)
+    _transcript(tmp_path, monkeypatch, time.time())
+
+    broken_root = tmp_path / "broken"
+    broken_root.mkdir()
+    real_load_config = A.load_config
+
+    def _load_config(root, *args, **kwargs):
+        if os.path.realpath(root) == os.path.realpath(str(broken_root)):
+            raise OSError("permission denied")
+        return real_load_config(root, *args, **kwargs)
+
+    monkeypatch.setattr(A, "load_config", _load_config)
+    monkeypatch.setattr(
+        A, "recall_roots", lambda root=None: [("proj", project["root"]), ("broken", str(broken_root))]
+    )
+
+    assert cli.cmd_gain(project, _args(all=True)) == 0
+    out = capsys.readouterr().out
+    assert "polyctl gain · proj" in out and "polyctl gain · broken" in out
+    assert "cannot read this project" in out and "OSError: permission denied" in out
+    assert "total" in out and "1 slice(s) · 6 spent in 2 turn(s)" in out
+
+    assert cli.cmd_gain(project, _args(all=True, json=True)) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["projects"]) == 2
+    assert payload["projects"][1]["project"] == "broken"
+    assert "OSError: permission denied" in payload["projects"][1]["error"]
+    assert payload["total"] == {"slices": 1, "spend": 6.0, "turns": 2}
