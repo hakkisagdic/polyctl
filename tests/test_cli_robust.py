@@ -396,3 +396,50 @@ def test_watch_prints_the_panel_once_where_nothing_draws_it(project, monkeypatch
     monkeypatch.setenv("TERM", "dumb")
     code, out = _printed(project, monkeypatch, True, "watch", "-i", "1")
     assert code == 0 and out.count("PANEL") == 1 and "\x1b" not in out
+
+
+def test_watch_refuses_non_positive_interval_before_drawing_or_sleeping(project, monkeypatch, capsys):
+    slept = []
+    rendered = []
+
+    class NeverSleeps:
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        def sleep(self, seconds):
+            slept.append(seconds)
+            if seconds < 0:
+                raise ValueError("sleep length must be non-negative")
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "time", NeverSleeps())
+    monkeypatch.setattr(cli, "render", lambda *args, **kwargs: rendered.append("panel") or "PANEL")
+    monkeypatch.setattr(cli, "render_fleet", lambda *args, **kwargs: rendered.append("fleet") or ["FLEET"])
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+    for tty in (False, True):
+        for words in (["watch", "-i", "0"], ["watch", "-i", "-1"], ["watch", "--all", "-i", "0"], ["watch", "--all", "-i", "-1"]):
+            code, out = _printed(project, monkeypatch, tty, *words)
+            err = capsys.readouterr().err
+            assert code == 2, (tty, words)
+            assert out == "" and "\x1b" not in out, (tty, words, out)
+            assert "--interval" in err and "at least 1" in err, (tty, words, err)
+            assert slept == [] and rendered == []
+
+    monkeypatch.setenv("TERM", "dumb")
+    code, out = _printed(project, monkeypatch, True, "watch", "-i", "0")
+    err = capsys.readouterr().err
+    assert code == 2 and out == "" and "\x1b" not in out
+    assert "--interval" in err and "at least 1" in err
+    assert slept == [] and rendered == []
+
+    cfg = A.load_config(project["root"], record=False)
+    for bad in (0, -1, False, None):
+        stdout = _Stdout(True)
+        monkeypatch.setattr(sys, "stdout", stdout)
+        code = cli.cmd_watch(cfg, SimpleNamespace(web=False, port=None, all=False, messages=8, interval=bad))
+        err = capsys.readouterr().err
+        assert code == 2, bad
+        assert stdout.getvalue() == "" and "--interval" in err and "at least 1" in err
+        assert slept == [] and rendered == []
