@@ -11,6 +11,7 @@ so a burst of 96, 185, 237 and 1482 passes, and swap used, which macOS never han
 also refuses a lane past limits.max_write_lanes. Nothing here reads the real machine: captured outputs and stand-in
 readings only.
 """
+import errno
 import json
 import os
 import re
@@ -226,7 +227,12 @@ def _programs(monkeypatch, outputs):
     def run(argv, **kwargs):
         name = os.path.basename(argv[0])
         asked.append(name)
-        return subprocess.CompletedProcess(argv, 0, stdout=next(printed[name]), stderr="")
+        outcome = next(printed[name])
+        if isinstance(outcome, BaseException):
+            raise outcome
+        if isinstance(outcome, subprocess.CompletedProcess):
+            return outcome
+        return subprocess.CompletedProcess(argv, 0, stdout=outcome, stderr="")
 
     monkeypatch.setattr(P, "subprocess", SimpleNamespace(run=run, DEVNULL=subprocess.DEVNULL,
                                                          TimeoutExpired=subprocess.TimeoutExpired))
@@ -310,6 +316,129 @@ def test_swap_used_is_never_read_as_pressure(monkeypatch, clock, tmp_path):
 
     assert reading.free_memory_pct == pytest.approx(60.0, abs=0.1) and reading.swapins_per_sec == 0
     assert reading.free_disk_gib == 120.0 and reading.unmeasured == ()
+
+
+@pytest.mark.parametrize("outcome, expected_why", [
+    (subprocess.TimeoutExpired("/stand-in/memory_pressure", P.PROGRAM_SECONDS),
+     f"memory_pressure did not answer in {P.PROGRAM_SECONDS}s"),
+    (OSError(errno.EACCES, "Permission denied"),
+     "memory_pressure could not be started (Permission denied)"),
+    (OSError("exec blocked"),
+     "memory_pressure could not be started (exec blocked)"),
+    (subprocess.CompletedProcess(["/stand-in/memory_pressure"], 2, stdout="", stderr="boom"),
+     "memory_pressure exited 2"),
+], ids=["timeout", "oserror_strerror", "oserror_no_strerror", "nonzero_exit"])
+def test_macos_program_errors_leave_figure_unmeasured_with_exact_reason(clock, monkeypatch, outcome, expected_why):
+    _programs(monkeypatch, {"memory_pressure": [outcome],
+                            "vm_stat": [VM_STAT.format(swapins=100)] * 5})
+    _volume(monkeypatch, 120)
+
+    reading = P.measure("darwin")
+
+    assert reading.free_memory_pct is None
+    assert reading.swapins_per_sec == 0
+    assert reading.free_disk_gib == 120.0
+    assert reading.unmeasured == (("memory", expected_why),)
+    assert clock.slept == 4
+
+
+@pytest.mark.parametrize("outcome, expected_why", [
+    (subprocess.TimeoutExpired("/stand-in/vm_stat", P.PROGRAM_SECONDS),
+     f"vm_stat did not answer in {P.PROGRAM_SECONDS}s"),
+    (OSError(errno.EACCES, "Permission denied"),
+     "vm_stat could not be started (Permission denied)"),
+    (subprocess.CompletedProcess(["/stand-in/vm_stat"], 127, stdout="", stderr=""),
+     "vm_stat exited 127"),
+], ids=["timeout", "oserror", "nonzero_exit"])
+def test_macos_vm_stat_errors_leave_paging_unmeasured_without_sleeping(clock, monkeypatch, outcome, expected_why):
+    _programs(monkeypatch, {"memory_pressure": [MEMORY_PRESSURE],
+                            "vm_stat": [outcome]})
+    _volume(monkeypatch, 120)
+
+    reading = P.measure("darwin")
+
+    assert reading.free_memory_pct == 47.0
+    assert reading.swapins_per_sec is None
+    assert reading.swapin_samples == ()
+    assert reading.free_disk_gib == 120.0
+    assert reading.unmeasured == (("paging", expected_why),)
+    assert clock.slept == 0
+
+
+def test_linux_missing_proc_files_leave_memory_and_paging_unmeasured(clock, monkeypatch, tmp_path):
+    missing_meminfo = str(tmp_path / "missing-meminfo")
+    missing_vmstat = str(tmp_path / "missing-vmstat")
+    monkeypatch.setattr(P, "MEMINFO", missing_meminfo)
+    monkeypatch.setattr(P, "VMSTAT", missing_vmstat)
+    _volume(monkeypatch, 120)
+
+    reading = P.measure("linux")
+
+    enoent = os.strerror(errno.ENOENT)
+    assert reading.free_memory_pct is None
+    assert reading.swapins_per_sec is None
+    assert reading.swapin_samples == ()
+    assert reading.free_disk_gib == 120.0
+    assert clock.slept == 0
+    assert reading.unmeasured == (("memory", f"{missing_meminfo} cannot be read ({enoent})"),
+                                  ("paging", f"{missing_vmstat} cannot be read ({enoent})"))
+
+
+def test_unreadable_or_missing_statvfs_leaves_disk_unmeasured(clock, monkeypatch):
+    _programs(monkeypatch, {"memory_pressure": [MEMORY_PRESSURE],
+                            "vm_stat": [VM_STAT.format(swapins=100)] * 5})
+
+    def fail_statvfs(path):
+        raise OSError("disk offline")
+
+    monkeypatch.setattr(os, "statvfs", fail_statvfs, raising=False)
+    reading = P.measure("darwin")
+    assert reading.free_memory_pct == 47.0
+    assert reading.swapins_per_sec == 0
+    assert reading.free_disk_gib is None
+    assert reading.unmeasured == (("disk", "the home volume cannot be read (disk offline)"),)
+
+    _programs(monkeypatch, {"memory_pressure": [MEMORY_PRESSURE],
+                            "vm_stat": [VM_STAT.format(swapins=100)] * 5})
+    monkeypatch.delattr(os, "statvfs", raising=False)
+    reading = P.measure("darwin")
+    assert reading.free_memory_pct == 47.0
+    assert reading.swapins_per_sec == 0
+    assert reading.free_disk_gib is None
+    assert reading.unmeasured == (("disk", "the home volume cannot be read (module 'os' has no attribute 'statvfs')"),)
+
+
+def test_swapin_rate_aborts_on_mid_sample_failure_and_clamps_counter_decrease(clock):
+    reads = iter([(1000, None), (1120, None), (None, "vm_stat exited 1")])
+    assert P.swapin_rate(lambda: next(reads)) == (None, (), "vm_stat exited 1")
+    assert clock.slept == 2
+
+    reads = iter([(500, None), (None, "vm_stat did not answer in 10s")])
+    assert P.swapin_rate(lambda: next(reads)) == (None, (), "vm_stat did not answer in 10s")
+    assert clock.slept == 3
+
+    counts = iter([1000, 1200, 500, 600, 700])
+    assert P.swapin_rate(lambda: (next(counts), None)) == (100, (200, 0, 100, 100), None)
+    assert clock.slept == 7
+
+    counts = iter([500, 400, 300, 200, 100])
+    assert P.swapin_rate(lambda: (next(counts), None)) == (0, (0, 0, 0, 0), None)
+    assert clock.slept == 11
+
+
+def test_other_platforms_measure_only_disk_with_elsewhere_for_memory_and_paging(clock, monkeypatch, project):
+    asked = _programs(monkeypatch, {})
+    volumes = _volume(monkeypatch, 42.5)
+
+    reading = P.measure("freebsd14")
+
+    assert reading == P.Reading(None, None, (), 42.5, (("memory", P.ELSEWHERE), ("paging", P.ELSEWHERE)))
+    assert asked == [] and clock.slept == 0 and volumes == [A.HOME]
+    assert P.shortfalls(reading, project) == []
+
+    _volume(monkeypatch, 4.0)
+    low = P.measure("freebsd14")
+    assert [k for k, _ in P.shortfalls(low, project)] == [P.DISK_FLOOR]
 
 
 # ---- waiting, and refusing -----------------------------------------------------------------------------------
@@ -459,6 +588,28 @@ def test_the_limits_are_the_machines_and_a_project_cannot_loosen_them(project):
     assert P.limits(cfg) == {P.MEMORY_FLOOR: 10, P.PAGING_CEILING: 2500, P.DISK_FLOOR: 8}
 
 
+def test_refusal_combines_remedies_and_uses_plural_limits_for_multiple_shortfalls(project):
+    short = P.shortfalls(_reading(memory=9.0, disk=5.25), project)
+    assert [key for key, _ in short] == [P.MEMORY_FLOOR, P.DISK_FLOOR]
+    assert P.refusal(short, 0, "the gates") == (
+        "the machine is short; not starting the gates: memory 9% free, under the 15% floor "
+        "(limits.refuse_below_free_memory_pct); disk 5.2 GiB free on the home volume, under the 8 GiB floor "
+        "(limits.refuse_below_free_disk_gib). Free disk on the home volume and let the machine settle, then run "
+        "this again; or a person changes the limits for this machine: polyctl config set <setting> <n> --machine"
+    )
+
+    waited_text = P.refusal(short, 45, "the command")
+    assert waited_text.startswith("the machine is still short after 45s; not starting the command: ")
+    assert "Free disk on the home volume and let the machine settle, then run this again" in waited_text
+    assert waited_text.endswith("or a person changes the limits for this machine: polyctl config set <setting> <n> --machine")
+
+    short_mp = P.shortfalls(_reading(memory=9.0, paging=2400), project)
+    assert P.refusal(short_mp, 0, "the lane").endswith(
+        ". Let the machine settle, then run this again; or a person changes the limits for this machine: "
+        "polyctl config set <setting> <n> --machine"
+    )
+
+
 # ---- lanes -----------------------------------------------------------------------------------------------------
 
 def _lane(action, item=None):
@@ -550,3 +701,17 @@ def test_the_doctor_shows_the_machine_on_one_line(project, monkeypatch, capsys):
     _machine(monkeypatch, None, P.measure("win32"))
     assert _plain(cli._machine_line(project)) == (
         f"{'machine':<16}not measured (polyctl reads memory, paging and disk on macOS and Linux)")
+
+
+def test_summary_shows_unmeasured_paging_and_disk(project):
+    assert P.summary(_reading(paging=None, unmeasured=[("paging", "vm_stat exited 1")]), project) == (
+        "memory 60% free · paging not measured (vm_stat exited 1) · disk 500 GiB free"
+    )
+    assert P.summary(_reading(disk=None, unmeasured=[("disk", "the home volume cannot be read (disk offline)")]),
+                     project) == (
+        "memory 60% free · paging 0 swap-ins/s · disk not measured (the home volume cannot be read (disk offline))"
+    )
+    reading = P.Reading(None, None, (), 42.5, (("memory", P.ELSEWHERE), ("paging", P.ELSEWHERE)))
+    assert P.summary(reading, project) == (
+        f"memory not measured ({P.ELSEWHERE}) · paging not measured ({P.ELSEWHERE}) · disk 42.5 GiB free"
+    )
