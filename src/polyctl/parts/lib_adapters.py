@@ -2681,13 +2681,21 @@ def validate_adapter(adapter):
             + token_problems(_block(_block(adapter, "telemetry"), "cost")))
 
 
-def conform_adapter(adapter, harness, workdir):
+CONFORM_WAIT = 30
+
+
+def conform_adapter(adapter, harness, workdir, wait=CONFORM_WAIT):
     """Run an adapter's send and resume through a fixture harness: does each prompt and session arrive whole? (#77)
 
     `harness` is the program that takes the place of the adapter's, or the words that start it: `polyctl adapters
     conform` starts the fixture with this interpreter, since Windows runs no script by its first line
-    (LEADS-INSTALL). Returns [(capability, "pass" | "fail" | "absent", detail)] for the five capabilities.
+    (LEADS-INSTALL). `wait` bounds each harness run in seconds (default 30). Returns [(capability, "pass" | "fail"
+    | "absent", detail)] for the five capabilities.
     """
+    import math
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or not math.isfinite(wait) or wait <= 0:
+        raise ValueError(f"wait must be a positive finite number of seconds, got {wait!r}")
+    wait_label = int(wait) if float(wait).is_integer() else wait
     results = []
     prompt = "conformance prompt: spaces, 'quotes', \"double\", = signs and a\nsecond line"
     for capability in ("send", "resume"):
@@ -2699,11 +2707,18 @@ def conform_adapter(adapter, harness, workdir):
             + [a.replace("{prompt}", prompt).replace("{session}", "sess-conformance") for a in argv[1:]]
         record = os.path.join(workdir, f"{capability}.json")
         try:
-            subprocess.run(rendered, cwd=workdir, env=dict(os.environ, POLYCTL_HARNESS_RECORD=record), timeout=30,
+            try:
+                os.unlink(record)
+            except FileNotFoundError:
+                pass
+            subprocess.run(rendered, cwd=workdir, env=dict(os.environ, POLYCTL_HARNESS_RECORD=record), timeout=wait,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             with open(record, encoding=UTF8) as fh:
                 received = json.load(fh)["argv"]
-        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired:
+            results.append((capability, "fail", f"the harness timed out after {wait_label} s"))
+            continue
+        except (OSError, ValueError, KeyError) as exc:
             results.append((capability, "fail", f"the harness did not run: {exc}"))
             continue
         whole = [a for a in received if a == prompt or a.endswith("=" + prompt)]
