@@ -24,6 +24,7 @@ replace everywhere, and init names the lines it adds by their count and digest.
 Every scheduler is a fake, as in tests/test_safe_remove.py and tests/test_linux_scheduler.py: nothing here asks
 the machine's launchd, systemd or Task Scheduler anything.
 """
+import inspect
 import json
 import os
 import re
@@ -762,6 +763,9 @@ def test_the_entry_goes_and_every_other_entry_and_key_stays(tmp_path, monkeypatc
 
 # ---- 38a3d1d2903bac44: the conformance harness, started as a program on every platform ------------------------
 
+CONFORM_TEST_WAIT = 300
+
+
 def test_conform_starts_its_harness_from_an_interpreter_whose_path_holds_a_space(project, tmp_path, monkeypatch,
                                                                                  capsys):
     if os.name != "nt":
@@ -769,6 +773,10 @@ def test_conform_starts_its_harness_from_an_interpreter_whose_path_holds_a_space
         spaced.mkdir(parents=True)
         os.symlink(os.path.realpath(sys.executable), spaced / "python3")
         monkeypatch.setattr(sys, "executable", str(spaced / "python3"))
+    real_conform = A.conform_adapter
+    monkeypatch.setattr(A, "conform_adapter",
+                        lambda adapter, harness, workdir, wait=CONFORM_TEST_WAIT:
+                        real_conform(adapter, harness, workdir, wait=wait))
 
     assert cli.cmd_adapters(project, SimpleNamespace(action="conform", target="kiro")) == 0
 
@@ -779,11 +787,69 @@ def test_conform_starts_its_harness_from_an_interpreter_whose_path_holds_a_space
 def test_conform_takes_the_words_that_start_a_harness(tmp_path):
     harness = os.path.join(os.path.dirname(A.__file__), "conformance_harness.py")
     results = dict((c, s) for c, s, _ in A.conform_adapter(A.load_adapter("kiro"), [sys.executable, "-I", harness],
-                                                           str(tmp_path)))
+                                                           str(tmp_path), wait=CONFORM_TEST_WAIT))
     assert results["send"] == results["resume"] == "pass"
     standin = program(tmp_path / "bin", "harness", open(harness, encoding="utf-8").read())
-    assert dict((c, s) for c, s, _ in A.conform_adapter(A.load_adapter("kiro"), standin, str(tmp_path)))["send"] \
-        == "pass"
+    assert dict((c, s) for c, s, _ in A.conform_adapter(A.load_adapter("kiro"), standin, str(tmp_path),
+                                                         wait=CONFORM_TEST_WAIT))["send"] == "pass"
+
+
+def test_conform_default_wait_is_thirty_and_injectable(tmp_path, monkeypatch):
+    assert inspect.signature(A.conform_adapter).parameters["wait"].default == 30
+    seen_timeouts = []
+
+    def fake_run(cmd, **kwargs):
+        seen_timeouts.append(kwargs["timeout"])
+        _write_json(kwargs["env"]["POLYCTL_HARNESS_RECORD"], {"argv": cmd[1:]})
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    adapter = {"id": "fast", "send": {"argv": ["fast", "{prompt}"]}}
+
+    default_results = dict((c, s) for c, s, _ in A.conform_adapter(adapter, ["harness"], str(tmp_path)))
+    custom_results = dict((c, s) for c, s, _ in A.conform_adapter(adapter, ["harness"], str(tmp_path),
+                                                                  wait=CONFORM_TEST_WAIT))
+
+    assert default_results["send"] == "pass" and custom_results["send"] == "pass"
+    assert seen_timeouts == [30, CONFORM_TEST_WAIT]
+
+
+def test_conform_timeout_names_wait_and_stays_distinct_from_harness_errors(tmp_path, monkeypatch):
+    slow = {"id": "slow", "send": {"argv": ["slow", "{prompt}"]}}
+    real_timed_out = dict((c, (s, d)) for c, s, d in A.conform_adapter(
+        slow, [sys.executable, "-I", "-c", "import time; time.sleep(60)"], str(tmp_path), wait=0.2))
+    assert real_timed_out["send"] == ("fail", "the harness timed out after 0.2 s")
+
+    with monkeypatch.context() as patch:
+        def raise_timeout(cmd, **kwargs):
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+        patch.setattr(subprocess, "run", raise_timeout)
+        default_timed_out = dict((c, (s, d)) for c, s, d in A.conform_adapter(slow, ["harness"], str(tmp_path)))
+    assert default_timed_out["send"] == ("fail", "the harness timed out after 30 s")
+
+    missing = dict((c, (s, d)) for c, s, d in A.conform_adapter(
+        slow, [str(tmp_path / "no-such-harness")], str(tmp_path), wait=CONFORM_TEST_WAIT))
+    assert missing["send"][0] == "fail"
+    assert "the harness did not run:" in missing["send"][1] and "timed out" not in missing["send"][1]
+
+    harness = os.path.join(os.path.dirname(A.__file__), "conformance_harness.py")
+    passed = dict((c, s) for c, s, _ in A.conform_adapter(
+        slow, [sys.executable, "-I", harness], str(tmp_path), wait=CONFORM_TEST_WAIT))
+    assert passed["send"] == "pass"
+
+    silent = dict((c, (s, d)) for c, s, d in A.conform_adapter(
+        slow, [sys.executable, "-I", "-c", "pass"], str(tmp_path), wait=CONFORM_TEST_WAIT))
+    assert silent["send"][0] == "fail"
+    assert "the harness did not run:" in silent["send"][1] and "timed out" not in silent["send"][1]
+
+
+@pytest.mark.parametrize("bad_wait", [0, -1, -0.5, None, False, True, float("nan"), float("inf"), float("-inf"), "30"])
+def test_conform_rejects_non_positive_or_non_numeric_wait(tmp_path, monkeypatch, bad_wait):
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("subprocess.run must not be called"))
+    adapter = {"id": "x", "send": {"argv": ["x", "{prompt}"]}}
+    with pytest.raises(ValueError):
+        A.conform_adapter(adapter, ["harness"], str(tmp_path), wait=bad_wait)
 
 
 # ---- 340d7068e8b17af8, 38b4a67977d905c8: the throwaway's archive and its cleanup ----------------------------
