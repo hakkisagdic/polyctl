@@ -1758,10 +1758,10 @@ def _run_codebase_provider(argv, cwd, timeout):
     command it runs finds no repository above the copy.
     """
     import signal
+    from . import procs
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith("GIT_")}
     env.update(PWD=cwd, GIT_CEILING_DIRECTORIES=os.path.dirname(cwd))
-    group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt"
-             else {"start_new_session": True})
+    group = procs.process_group_kwargs()
     try:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding=UTF8, errors="replace", **group)

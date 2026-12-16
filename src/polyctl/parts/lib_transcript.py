@@ -3319,13 +3319,13 @@ def run_as_group(argv, timeout, **popen):
     stopped. `capture_output` and `input` are taken as subprocess.run takes them.
     """
     import signal
+    from . import procs
     if popen.pop("capture_output", False):
         popen.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     given = popen.pop("input", None)
     if given is not None:
         popen["stdin"] = subprocess.PIPE
-    group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt"
-             else {"start_new_session": True})
+    group = procs.process_group_kwargs()
     proc = subprocess.Popen(argv, **popen, **group)
     try:
         out, err = proc.communicate(given, timeout=timeout)
