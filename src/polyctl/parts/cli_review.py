@@ -3835,7 +3835,7 @@ def cmd_review_submit(cfg, args):
     """
     root = cfg["root"]
     try:
-        work_profile = A.active_work_profile(cfg)
+        A.active_work_profile(cfg)
     except ValueError as exc:
         print(f"review refused: {exc}")
         return 2

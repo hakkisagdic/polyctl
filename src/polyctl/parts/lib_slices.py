@@ -3070,7 +3070,6 @@ def export_otlp(root, cfg=None, *, attested=False):
             itree = info["itree"]
             vid = info["vid"]
             artefact = info["artefact"]
-            wid = info["wid"]
             resolved_cand = info["cdigest"]
             resolved_slice = info["slice_id"]
             if itree and row.get("granted") is True:
