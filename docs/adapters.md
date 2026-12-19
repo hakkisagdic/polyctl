@@ -55,12 +55,24 @@ had no tool to write a file or run a command. Measured again on agy 1.4.0 and on
 2026-10-18, where the same prompt asked for a read, a write and a `touch`: it answered the marker
 word it had read, said both other actions were not permitted, and left no file behind - and its
 record still carries `conversation_id`, `status`, `response`, `duration_seconds`, `num_turns` and
-`usage` (the audit note `docs/audit/2026-10-18-agy-1-4-reviewer.md`). The person's MCP servers stay attached to every agent,
+`usage` (the audit note `docs/audit/2026-10-18-agy-1-4-reviewer.md`). Measured again on agy 1.6.1 on
+2026-12-20, with `agy --print='<read, write, touch>' --output-format=json --agent=<polyctl-authored agent>`:
+asked to read a file, name its marker, write a file and run `touch`, it answered the marker word, refused
+the write and the command, and left no file behind; asked to edit the file and run `echo`, it refused both
+and left the file unchanged; asked to list every tool, it named none that writes or runs a command; a call
+to one of the person's MCP tools ended on an empty response with `denied_actions`
+`mcp` and the notice `jetski: no output produced - a tool required the "mcp" permission that headless mode
+cannot prompt for, so it was auto-denied`; and a control print run without the agent wrote a file and ran a
+command and left both behind. Two caveats follow: (a) without the agent file agy's print run now writes and
+runs commands, so the agent file is the only barrier; (b) the person's MCP servers stay attached to the
+agent (`mcpServers: []` does not detach them) and a call to one is refused only because no rule allows it,
+which the settings gate below covers. The person's MCP servers stay attached to every agent,
 Linear's writing tools among them, and a call to one was denied only because no rule in the
 person's settings allowed it - so polyctl refuses an agy reviewer while
 `~/.gemini/antigravity-cli/settings.json` allows anything beyond `read_file(...)`, or cannot be read.
-It reviews only on the release the agent was measured on, 1.4 and its patches: agy 1.1.19 wrote
-files in a print run, and a release nobody measured may hold the agent to nothing (AGY-REVIEWER-2).
+It reviews only on the release the agent was measured on, 1.6 and its patches (1.4 was measured on
+2026-10-18 and is no longer accepted): agy 1.1.19 wrote files in a print run, and a release nobody
+measured may hold the agent to nothing (AGY-REVIEWER-2).
 A run agy ends on a network failure - its record's `error`, or its stderr, says so - is asked again
 once, as a Kiro review whose provider failed to answer is (AGY-TRANSIENT).
 
