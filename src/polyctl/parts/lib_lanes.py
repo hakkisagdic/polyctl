@@ -646,9 +646,9 @@ def _lane_post_create(root, name, record, argv, variables, timeout):
         found = runnable_binary(program)
     if not found or not os.path.isfile(found):
         return f"lane.post_create runs {program}, which is not a program polyctl can find"
+    from . import procs
     log = f".polyctl/lanes/{name}.log"
-    group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt"
-             else {"start_new_session": True})
+    group = procs.process_group_kwargs()
     saved = _hear_stop_signals()
     try:
         with open(lane_log_path(root, name), "wb") as out:

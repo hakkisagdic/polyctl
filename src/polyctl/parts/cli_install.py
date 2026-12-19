@@ -494,8 +494,8 @@ def _pinged():
 
 def _uninstall_leaves(args, found):
     """The lines naming what an uninstall leaves on this machine, and what takes each."""
-    lines = [f"in each project: .polyctl/ with its ledgers, the mailbox, reviews, the .polyctl-project marker and the "
-             f"playbook files — `polyctl remove --yes` in a project takes those, while polyctl is still installed",
+    lines = ["in each project: .polyctl/ with its ledgers, the mailbox, reviews, the .polyctl-project marker and the "
+             "playbook files — `polyctl remove --yes` in a project takes those, while polyctl is still installed",
              f"projects {_home_relative(A.project_registry_path())} does not hold: `polyctl hooks uninstall` in each"]
     if not args.purge:
         lines.append(f"{_home_relative(os.path.join(A.HOME, '.polyctl'))}: polyctl's settings, channel credentials, logs, "

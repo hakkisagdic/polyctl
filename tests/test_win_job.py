@@ -741,3 +741,39 @@ def test_closing_a_reviewer_job_ends_a_real_child_process_tree(project, monkeypa
                     os.kill(pid, signal.SIGTERM)
                 except OSError:
                     pass
+
+
+def test_process_group_kwargs_cross_platform_and_suspended(monkeypatch):
+    # POSIX default with CREATE_NEW_PROCESS_GROUP absent: fresh dict each call, parity with _reviewer_group.
+    monkeypatch.setattr(procs.os, "name", "posix")
+    monkeypatch.delattr(procs.subprocess, "CREATE_NEW_PROCESS_GROUP", raising=False)
+    first = procs.process_group_kwargs()
+    second = procs.process_group_kwargs()
+    assert first == {"start_new_session": True}
+    assert first is not second
+    assert cli._reviewer_group() == {"start_new_session": True}
+
+    # POSIX with forced suspended=True and absent CREATE_NEW_PROCESS_GROUP: falls back to 0 | CREATE_SUSPENDED.
+    assert procs.process_group_kwargs(suspended=True) == {"creationflags": procs.CREATE_SUSPENDED}
+    assert cli._reviewer_group(suspended=True) == {"creationflags": procs.CREATE_SUSPENDED}
+
+    # Windows with absent CREATE_NEW_PROCESS_GROUP attribute: fallback to 0 (and OR CREATE_SUSPENDED if suspended).
+    monkeypatch.setattr(procs.os, "name", "nt")
+    assert procs.process_group_kwargs() == {"creationflags": 0}
+    assert cli._reviewer_group() == {"creationflags": 0}
+    assert procs.process_group_kwargs(suspended=True) == {"creationflags": procs.CREATE_SUSPENDED}
+    assert cli._reviewer_group(suspended=True) == {"creationflags": procs.CREATE_SUSPENDED}
+
+    # Windows with CREATE_NEW_PROCESS_GROUP defined.
+    monkeypatch.setattr(procs.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200, raising=False)
+    assert procs.process_group_kwargs() == {"creationflags": 0x00000200}
+    assert cli._reviewer_group() == {"creationflags": 0x00000200}
+    assert procs.process_group_kwargs(suspended=True) == {"creationflags": 0x00000200 | procs.CREATE_SUSPENDED}
+    assert cli._reviewer_group(suspended=True) == {"creationflags": 0x00000200 | procs.CREATE_SUSPENDED}
+
+    # POSIX even when CREATE_NEW_PROCESS_GROUP exists: start_new_session=True unless suspended=True.
+    monkeypatch.setattr(procs.os, "name", "posix")
+    assert procs.process_group_kwargs() == {"start_new_session": True}
+    assert cli._reviewer_group() == {"start_new_session": True}
+    assert procs.process_group_kwargs(suspended=True) == {"creationflags": 0x00000200 | procs.CREATE_SUSPENDED}
+    assert cli._reviewer_group(suspended=True) == {"creationflags": 0x00000200 | procs.CREATE_SUSPENDED}

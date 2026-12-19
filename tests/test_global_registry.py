@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shlex
@@ -616,3 +617,121 @@ def test_set_unset_and_event_exit_1_documented():
         assert "projects set" in line
         assert "projects unset" in line
         assert "`1`" in line
+
+
+def test_select_project_key_honors_and_filters_recorded_key(tmp_path):
+    proj = _make_project(tmp_path, "api")
+    real = os.path.realpath(str(proj))
+    key_file = proj / ".polyctl" / A.PROJECT_KEY_FILE
+
+    key_file.write_text(json.dumps({"key": "Custom-Api", "root": real}), encoding="utf-8")
+    assert A._select_project_key(real, "api", set()) == "Custom-Api"
+    assert A._select_project_key(real, "api", {"custom-api"}) == "api"
+    assert A._select_project_key(real, "api", {"CUSTOM-API"}) == "api"
+
+    key_file.write_text(json.dumps({"key": "Custom-Api", "root": str(tmp_path / "other")}), encoding="utf-8")
+    assert A._select_project_key(real, "api", set()) == "api"
+
+    for raw in ("{bad", "[]"):
+        key_file.write_text(raw, encoding="utf-8")
+        assert A._select_project_key(real, "api", set()) == "api"
+
+    key_file.unlink()
+    key_file.mkdir()
+    assert A._select_project_key(real, "api", set()) == "api"
+    key_file.rmdir()
+
+    for bad_key in ("", ".", "..", "a/b", "a\\b", "a\nb", "a\rb", "a\x00b", "x" * 201, 123):
+        key_file.write_text(json.dumps({"key": bad_key, "root": real}), encoding="utf-8")
+        assert A._select_project_key(real, "api", set()) == "api"
+
+
+def test_select_project_key_base_and_require_usable_base(tmp_path):
+    proj = _make_project(tmp_path, "api")
+    real = os.path.realpath(str(proj))
+    digest = hashlib.sha256(real.encode("utf-8")).hexdigest()
+
+    assert A._select_project_key(real, "api", set()) == "api"
+    assert A._select_project_key(real, "..", set()) == ".."
+    for bad_base in ("..", "a/b", "", "x" * 201):
+        assert A._select_project_key(real, bad_base, set(), require_usable_base=True) == f"{bad_base}-{digest[:8]}"
+
+
+def test_select_project_key_case_insensitive_prefix_ladder_and_suffix(tmp_path):
+    proj = _make_project(tmp_path, "Api")
+    real = os.path.realpath(str(proj))
+    digest = hashlib.sha256(real.encode("utf-8")).hexdigest()
+
+    held = {"API"}
+    assert A._select_project_key(real, "Api", held) == f"Api-{digest[:8]}"
+
+    held.add(f"API-{digest[:8].upper()}")
+    assert A._select_project_key(real, "Api", held) == f"Api-{digest[:12]}"
+
+    held.add(f"Api-{digest[:12]}")
+    assert A._select_project_key(real, "Api", held) == f"Api-{digest[:16]}"
+
+    held.add(f"API-{digest[:16].upper()}")
+    assert A._select_project_key(real, "Api", held) == f"Api-{digest[:64]}"
+
+    held.add(f"api-{digest}")
+    assert A._select_project_key(real, "Api", held) == f"Api-{digest}-2"
+
+    held.add(f"API-{digest.upper()}-2")
+    assert A._select_project_key(real, "Api", held) == f"Api-{digest}-3"
+
+
+def test_project_key_and_next_project_key_agree_on_basename_collision(tmp_path, pinned_home, monkeypatch):
+    real_select = A._select_project_key
+    calls = []
+
+    def spy(real, base, held, *, require_usable_base=False):
+        calls.append((real, base, require_usable_base))
+        return real_select(real, base, held, require_usable_base=require_usable_base)
+
+    monkeypatch.setattr(A, "_select_project_key", spy)
+
+    first = _make_project(tmp_path / "work", "api")
+    first_real = os.path.realpath(str(first))
+    second = _make_project(tmp_path / "personal", "api")
+    assert A.project_key(str(first)) == "api"
+    assert calls == [(first_real, "api", False)]
+    assert json.loads((first / ".polyctl" / A.PROJECT_KEY_FILE).read_text(encoding="utf-8")) == {
+        "key": "api",
+        "root": first_real,
+    }
+
+    calls.clear()
+    second_real = os.path.realpath(str(second))
+    predicted = A.next_project_key(str(second))
+    assert calls == [(second_real, "api", False)]
+    assert not (second / ".polyctl" / A.PROJECT_KEY_FILE).exists()
+    assert second_real not in {row.get("root") for row in A.project_registry().values()}
+    assert A._choose_registry_key(A.project_registry(), second_real) == predicted
+    assert calls[-1] == (second_real, "api", True)
+
+    actual = A.project_key(str(second))
+    digest = hashlib.sha256(second_real.encode("utf-8")).hexdigest()
+    assert actual == predicted == f"api-{digest[:8]}"
+    assert calls[-1] == (second_real, "api", False)
+    assert json.loads((second / ".polyctl" / A.PROJECT_KEY_FILE).read_text(encoding="utf-8")) == {
+        "key": actual,
+        "root": second_real,
+    }
+
+    calls.clear()
+    third = _make_project(tmp_path / "extra", "api")
+    third_real = os.path.realpath(str(third))
+    (third / ".polyctl" / A.PROJECT_KEY_FILE).write_text(
+        json.dumps({"key": "api-custom", "root": third_real}),
+        encoding="utf-8",
+    )
+    assert A.next_project_key(str(third)) == "api-custom"
+    assert third_real not in {row.get("root") for row in A.project_registry().values()}
+    assert A._choose_registry_key(A.project_registry(), third_real) == "api-custom"
+    assert A.project_key(str(third)) == "api-custom"
+    assert calls == [
+        (third_real, "api", False),
+        (third_real, "api", True),
+        (third_real, "api", False),
+    ]

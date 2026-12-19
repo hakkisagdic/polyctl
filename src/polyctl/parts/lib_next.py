@@ -75,24 +75,7 @@ def next_project_key(root):
         return mine
     held = {name.lower() for name, row in known.items()
             if row.get("root") != real and os.path.isdir(os.path.join(row["root"], ".polyctl"))}
-    try:
-        with open(os.path.join(real, ".polyctl", PROJECT_KEY_FILE), encoding=UTF8) as fh:
-            mark = json.load(fh)
-    except (OSError, ValueError):
-        mark = {}
-    wanted = mark.get("key") if isinstance(mark, dict) and mark.get("root") == real else None
-    if _usable_key(wanted) and wanted.lower() not in held:
-        return wanted
-    if base.lower() not in held:
-        return base
-    digest = hashlib.sha256(real.encode(UTF8)).hexdigest()
-    mine = next((f"{base}-{digest[:length]}" for length in (8, 12, 16, 64)
-                 if f"{base}-{digest[:length]}".lower() not in held), None)
-    suffix = 2
-    while mine is None or mine.lower() in held:
-        mine = f"{base}-{digest}-{suffix}"
-        suffix += 1
-    return mine
+    return _select_project_key(real, base, held)
 
 
 def next_index_candidate(root):
