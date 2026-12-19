@@ -12,6 +12,7 @@ a call to one was denied only because no rule in the person's settings allowed i
 settings allow more than reading. Its answer is the `response` of the one JSON record it prints.
 """
 import json
+import os
 
 import pytest
 
@@ -206,3 +207,103 @@ def test_a_failure_agy_names_that_is_not_passing_is_not_asked_again(project, tmp
     attempt = cli._run_reviewer(project["root"], argv, 30)
 
     assert attempt["kind"] == "nonzero-exit" and not attempt["retryable"], attempt
+
+
+def _forbid_popen(monkeypatch):
+    """Fail the test if a reviewer is started at all."""
+    calls = []
+    def refuse(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("the reviewer was started")
+    monkeypatch.setattr(cli.subprocess, "Popen", refuse)
+    return calls
+
+
+@pytest.mark.parametrize("tamper, expected", [("delete", ("missing", "not there")), ("symlink", ("link",)),
+                                              ("directory", ("regular file",)), ("empty", ("empty",))])
+def test_an_agent_file_deleted_before_launch_is_not_run(project, tmp_path, home, monkeypatch, tamper, expected):
+    """AGY-REVIEWER-3: between writing the agent and starting agy nothing may take it away, link it elsewhere,
+    turn it into a folder or empty it: agy would run a plain print run and write."""
+    argv = _harness(tmp_path, {"status": "SUCCESS", "response": "VERDICT: APPROVED"})
+    calls = _forbid_popen(monkeypatch)
+    real = cli._reviewer_agent
+
+    def tampered(folder, given):
+        out, why = real(folder, given)
+        if why is not None:
+            return out, why
+        name = out[-1].split("=", 1)[1]
+        path = os.path.join(folder, ".agents", "agents", f"{name}.md")
+        if tamper == "delete":
+            os.unlink(path)
+        elif tamper == "symlink":
+            if os.name == "nt":
+                pytest.skip("a link needs a privilege on Windows")
+            elsewhere = str(tmp_path / "elsewhere.md")
+            with open(path, encoding="utf-8") as fh:
+                content = fh.read()
+            with open(elsewhere, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            os.unlink(path)
+            os.symlink(elsewhere, path)
+        elif tamper == "directory":
+            os.unlink(path)
+            os.mkdir(path)
+        else:
+            open(path, "w", encoding="utf-8").close()
+        return out, why
+
+    monkeypatch.setattr(cli, "_reviewer_agent", tampered)
+
+    attempt = cli._run_reviewer(project["root"], argv, 30)
+
+    assert not attempt["ok"] and attempt["kind"] == "isolation-error" and not attempt["retryable"], attempt
+    assert attempt["returncode"] is None and attempt["out"] == ""
+    assert any(word in attempt["reason"] for word in expected), attempt
+    assert calls == []
+
+
+def test_a_command_without_the_agent_flag_is_not_run(project, tmp_path, home, monkeypatch):
+    """AGY-REVIEWER-3: a route whose program is agy but which starts without --agent runs as a plain print run."""
+    argv = _harness(tmp_path, {"status": "SUCCESS", "response": "VERDICT: APPROVED"})
+    monkeypatch.setattr(cli, "_reviewer_agent", lambda folder, given: (list(given), None))
+    calls = _forbid_popen(monkeypatch)
+
+    attempt = cli._run_reviewer(project["root"], argv, 30)
+
+    assert not attempt["ok"] and attempt["kind"] == "isolation-error" and not attempt["retryable"], attempt
+    assert "--agent" in attempt["reason"] and calls == []
+
+
+def test_an_agy_that_no_adapter_names_is_not_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "command_adapter", lambda argv: None)
+
+    why = cli._reviewer_agent_problem(["/opt/agy", "--print=x"], str(tmp_path))
+
+    assert why and "no adapter polyctl ships" in why
+
+
+def test_an_agy_review_whose_agent_cannot_be_written_is_unavailable(project, tmp_path, home, monkeypatch):
+    argv = _harness(tmp_path, {"status": "SUCCESS", "response": "VERDICT: APPROVED"})
+    calls = _forbid_popen(monkeypatch)
+    real_open = os.open
+
+    def refusing(path, *args, **kwargs):
+        if str(path).endswith(".md"):
+            raise PermissionError("the test refuses this write")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refusing)
+
+    attempt = cli._run_reviewer(project["root"], argv, 30)
+
+    assert not attempt["ok"] and attempt["kind"] == "isolation-error", attempt
+    assert "could not be written" in attempt["reason"] and calls == []
+
+
+def test_a_composed_agy_route_names_the_agent_it_wrote(tmp_path, home):
+    route = A.compose_reviewer("antigravity", model="gemini-3.1-pro-high", family="google")
+
+    argv, why = cli._reviewer_agent(str(tmp_path), route["argv"])
+
+    assert why is None and cli._reviewer_agent_problem(argv, str(tmp_path)) is None
