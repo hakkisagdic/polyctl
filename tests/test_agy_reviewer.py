@@ -280,7 +280,7 @@ def test_an_agy_that_no_adapter_names_is_not_run(tmp_path, monkeypatch):
 
     why = cli._reviewer_agent_problem(["/opt/agy", "--print=x"], str(tmp_path))
 
-    assert why and "no adapter polyctl ships" in why
+    assert why and "no shipped adapter names" in why
 
 
 def test_an_agy_review_whose_agent_cannot_be_written_is_unavailable(project, tmp_path, home, monkeypatch):

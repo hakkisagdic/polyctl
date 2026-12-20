@@ -1059,6 +1059,27 @@ def _reviewer_agent(fresh, argv):
     return list(argv) + [part.replace("{agent}", name) for part in agent["argv"]], None
 
 
+def _reviewer_agent_programs():
+    """Program names whose run needs the reviewer agent a shipped adapter declares.
+
+    Read from the package's adapters alone: each adapter that declares `options.reviewer_agent`, with its id, the
+    command its `send.argv[0]` runs and its `detect.binaries`, so no core module names a harness.
+    """
+    programs = set()
+    for ident, adapter in sorted(A.package_adapters().items()):
+        if not isinstance(adapter, dict):
+            continue
+        options = adapter.get("options")
+        if not isinstance(options, dict) or options.get("reviewer_agent") is None:
+            continue
+        send = adapter.get("send") if isinstance(adapter.get("send"), dict) else {}
+        argv = send.get("argv")
+        detect = adapter.get("detect") if isinstance(adapter.get("detect"), dict) else {}
+        names = [ident, *((argv[:1] if isinstance(argv, list) else [])), *(detect.get("binaries") or [])]
+        programs |= {A._program_name(name) for name in names if isinstance(name, str) and name}
+    return programs
+
+
 def _reviewer_agent_problem(argv, folder):
     """Why argv must not start a reviewer whose agent polyctl wrote is gone or unusable, or None (AGY-REVIEWER-3).
 
@@ -1069,12 +1090,9 @@ def _reviewer_agent_problem(argv, folder):
     """
     adapter = A.command_adapter(argv)
     if adapter is None:
-        program = str(argv[0]) if argv else ""
-        program = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
-        if program.endswith(".exe"):
-            program = program[:-4]
-        if program in ("agy", "antigravity"):
-            return "the command runs agy as no adapter polyctl ships, so no agent holds it to reading"
+        program = A._program_name(argv[0]) if argv and isinstance(argv[0], str) else ""
+        if program in _reviewer_agent_programs():
+            return "the command runs a command no shipped adapter names, so no agent holds it to reading"
         return None
     agent = (adapter.get("options") or {}).get("reviewer_agent") if isinstance(adapter, dict) else None
     if agent is None:
