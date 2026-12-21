@@ -1154,6 +1154,22 @@ def alive(pid):
         return None
 
 
+def process_group_kwargs(suspended=False):
+    """Keyword arguments for `subprocess.Popen` to start a child as leader of its own process group.
+
+    On POSIX this returns `{"start_new_session": True}`; on Windows (`os.name == "nt"`) or when
+    `suspended` is true (so the child can be placed into a Windows job object and resumed before its
+    primary thread runs, WIN-JOB), it returns `{"creationflags": flags}` combining
+    `CREATE_NEW_PROCESS_GROUP` (or 0 if absent on this platform) and, when `suspended`, `CREATE_SUSPENDED`.
+    """
+    if os.name == "nt" or suspended:
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        if suspended:
+            flags |= CREATE_SUSPENDED
+        return {"creationflags": flags}
+    return {"start_new_session": True}
+
+
 @contextlib.contextmanager
 def creating_in_job(enabled=True, kernel32=None, last_error=None, winapi=None):
     """Create the Windows job before `Popen` and hook `_winapi.CreateProcess` so the child starts inside it (WIN-JOB)."""
