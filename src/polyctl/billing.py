@@ -291,7 +291,7 @@ def maybe_meter_cmd(root, args, run_fn):
     rc = run_fn()
     try:
         c_usd = os.environ.get("POLYCTL_METER_COST_USD")
-        record_usage(root, "security_scan" if cmd == "security-scan" else cmd, model=getattr(args, "model", None) or getattr(args, "reviewer", None) or os.environ.get("POLYCTL_METER_MODEL"), actor=cmd, prompt_tokens=int(os.environ.get("POLYCTL_METER_PROMPT_TOKENS", 0) or 0), completion_tokens=int(os.environ.get("POLYCTL_METER_COMPLETION_TOKENS", 0) or 0), cost_usd=float(c_usd) if c_usd else None)
+        record_usage(root, "security_scan" if cmd == "security-scan" else cmd, model=getattr(args, "model", None) or getattr(args, "reviewer", None) or os.environ.get("POLYCTL_METER_MODEL"), actor=cmd, prompt_tokens=int(os.environ.get("POLYCTL_METER_PROMPT_TOKENS", "0") or 0), completion_tokens=int(os.environ.get("POLYCTL_METER_COMPLETION_TOKENS", "0") or 0), cost_usd=float(c_usd) if c_usd else None)
     except (ValueError, storage.LedgerCorruption): pass
     return rc
 def billing_facts(root): return {"at": int(time.time()), "subscription": load_subscription(root), "usage": usage_summary(root), "security": SEC.scan_staged(root), "invoices": list_invoices(root), "plans": list_plans("TRY")}

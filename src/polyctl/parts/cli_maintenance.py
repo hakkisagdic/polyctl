@@ -2403,7 +2403,7 @@ def cmd_doctor(cfg, args):
     # Configuration is optional: discovery covers the common case, so its absence
     # is a fact, not a fault. Red is reserved for things that need fixing.
     has_cfg = os.path.exists(os.path.join(root, ".polyctl", "config.json"))
-    print(f"config          " + (f"{C['green']}.polyctl/config.json{C['reset']}" if has_cfg
+    print("config          " + (f"{C['green']}.polyctl/config.json{C['reset']}" if has_cfg
                                  else f"{C['dim']}none — using auto-discovery{C['reset']}"))
     lite = project_mode(cfg) == "lite"
     if lite:

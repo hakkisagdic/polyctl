@@ -294,6 +294,30 @@ def _usable_key(name):
             and not any(ch in name for ch in "/\\\0\n\r"))
 
 
+def _select_project_key(real, base, held, *, require_usable_base=False):
+    """Select an unheld project key from `.polyctl/project-key`, `base`, or a SHA-256 suffix."""
+    held_lower = {name.lower() for name in held}
+    recorded = os.path.join(real, ".polyctl", PROJECT_KEY_FILE)
+    try:
+        with open(recorded, encoding=UTF8) as fh:
+            mark = json.load(fh)
+    except (OSError, ValueError):
+        mark = {}
+    wanted = mark.get("key") if isinstance(mark, dict) and mark.get("root") == real else None
+    if _usable_key(wanted) and wanted.lower() not in held_lower:
+        return wanted
+    if (not require_usable_base or _usable_key(base)) and base.lower() not in held_lower:
+        return base
+    digest = hashlib.sha256(real.encode(UTF8)).hexdigest()
+    mine = next((f"{base}-{digest[:length]}" for length in (8, 12, 16, 64)
+                 if f"{base}-{digest[:length]}".lower() not in held_lower), None)
+    suffix = 2
+    while mine is None or mine.lower() in held_lower:
+        mine = f"{base}-{digest}-{suffix}"
+        suffix += 1
+    return mine
+
+
 def project_key(root):
     """The name a project's files outside its tree are kept under (#66).
 
@@ -327,7 +351,6 @@ def project_key(root):
         return mine
     from .storage import _exclusive_lock, replace_file_durably, replace_in_tree
     registry = project_registry_path()
-    recorded = os.path.join(real, ".polyctl", PROJECT_KEY_FILE)
     registered = False
     try:
         with _exclusive_lock(registry + ".lock"):
@@ -337,24 +360,7 @@ def project_key(root):
             if mine is None:
                 held = {name.lower() for name, row in known.items()
                         if row.get("root") != real and os.path.isdir(os.path.join(row["root"], ".polyctl"))}
-                try:
-                    with open(recorded, encoding=UTF8) as fh:
-                        mark = json.load(fh)
-                except (OSError, ValueError):
-                    mark = {}
-                wanted = mark.get("key") if isinstance(mark, dict) and mark.get("root") == real else None
-                if _usable_key(wanted) and wanted.lower() not in held:
-                    mine = wanted
-                elif base.lower() not in held:
-                    mine = base
-                else:
-                    digest = hashlib.sha256(real.encode(UTF8)).hexdigest()
-                    mine = next((f"{base}-{digest[:length]}" for length in (8, 12, 16, 64)
-                                 if f"{base}-{digest[:length]}".lower() not in held), None)
-                    suffix = 2
-                    while mine is None or mine.lower() in held:
-                        mine = f"{base}-{digest}-{suffix}"
-                        suffix += 1
+                mine = _select_project_key(real, base, held)
                 known = {name: row for name, row in known.items() if name.lower() != mine.lower()}
                 known[mine] = {"root": real, "at": int(time.time())}
                 replace_file_durably(registry, json.dumps(known, indent=1, sort_keys=True).encode("utf-8"))
@@ -738,25 +744,7 @@ def _write_registry_raw(path, data):
 def _choose_registry_key(known, real):
     base = os.path.basename(real.rstrip("/\\")) or "root"
     held = {name.lower() for name in known}
-    recorded = os.path.join(real, ".polyctl", PROJECT_KEY_FILE)
-    try:
-        with open(recorded, encoding=UTF8) as fh:
-            mark = json.load(fh)
-    except (OSError, ValueError):
-        mark = {}
-    wanted = mark.get("key") if isinstance(mark, dict) and mark.get("root") == real else None
-    if _usable_key(wanted) and wanted.lower() not in held:
-        return wanted
-    if _usable_key(base) and base.lower() not in held:
-        return base
-    digest = hashlib.sha256(real.encode(UTF8)).hexdigest()
-    mine = next((f"{base}-{digest[:length]}" for length in (8, 12, 16, 64)
-                 if f"{base}-{digest[:length]}".lower() not in held), None)
-    suffix = 2
-    while mine is None or mine.lower() in held:
-        mine = f"{base}-{digest}-{suffix}"
-        suffix += 1
-    return mine
+    return _select_project_key(real, base, held, require_usable_base=True)
 
 
 def _validate_registry_field(field, value):
