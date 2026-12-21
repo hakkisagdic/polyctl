@@ -1239,7 +1239,7 @@ def _cmd_commit_ok_bare(cfg, args):
     except Exception as exc:
         decision = {"match": None, "problem": f"review ledger is unreadable: {exc}"}
     match = decision["match"]
-    review_name, rbody, evidence, rwho = None, "", None, None
+    review_name, evidence, rwho = None, None, None
     strict_reviewer_identity = None
     review_tier = None
     scope = A.candidate_scope(candidate)
@@ -1293,7 +1293,7 @@ def _cmd_commit_ok_bare(cfg, args):
         # one: the waiver was asked first, and a reviewed candidate was granted as waived, the review
         # unrecorded and the waiver spent on it (WAIVER-BOUND-2).
         reasons.extend(bound_why)
-        review_name, rbody, evidence = bound["review_name"], bound["rbody"], bound["evidence"]
+        review_name, _, evidence = bound["review_name"], bound["rbody"], bound["evidence"]
         rwho, review_tier = bound["rwho"], bound["review_tier"]
         strict_reviewer_identity = bound["strict_reviewer_identity"]
         if bound["scope"] is not None:

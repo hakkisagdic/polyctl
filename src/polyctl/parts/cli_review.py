@@ -3053,13 +3053,8 @@ def _reviewer_group(suspended=False):
     `windows_job` holds the tree on Windows, the process starts suspended (`CREATE_SUSPENDED`),
     so it runs its first instruction only once it is in the job (WIN-JOB).
     """
-    if os.name == "nt" or suspended:
-        from . import procs
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        if suspended:
-            flags |= procs.CREATE_SUSPENDED
-        return {"creationflags": flags}
-    return {"start_new_session": True}
+    from . import procs
+    return procs.process_group_kwargs(suspended=suspended)
 
 
 def _configured_reviewer(cfg, reviewer_id):
@@ -3840,7 +3835,7 @@ def cmd_review_submit(cfg, args):
     """
     root = cfg["root"]
     try:
-        work_profile = A.active_work_profile(cfg)
+        A.active_work_profile(cfg)
     except ValueError as exc:
         print(f"review refused: {exc}")
         return 2
