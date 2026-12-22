@@ -64,6 +64,13 @@ ${ARSENAL_RECORDS_DIR:-${XDG_STATE_HOME:-~/.local/state}/arsenal/records}/<tool>
 
 `polyctl` writes its own `verify`, `review`, `commit-ok` and `commit` outcomes with `tool:"polyctl"` **only if the records root directory already exists**. If the root directory does not exist, no file or directory is created and behaviour does not change. To undo, removing the records root directory is enough.
 
+Optional environment variables populate context fields on records written by `polyctl` (unset or empty values are written as `null`; values pass through secret-pattern redaction and `$HOME` -> `~` substitution before length capping):
+
+- `ARSENAL_ITEM` — populates the `item` field.
+- `ARSENAL_LANE` — populates the `lane` field.
+- `ARSENAL_RUN` — populates the `run` field.
+- `ARSENAL_SOURCE` — populates the `source` field.
+
 The machine event log `~/.polyctl/events.jsonl` and the project ledgers (`.polyctl/ledger/`) are not affected by this contract; their formats, chains and hook exit codes stay the same.
 
 ## Single invocation form

@@ -109,3 +109,43 @@ def test_rows_from_before_the_chain_stay_history_and_never_count(project):
     open(path, "w", encoding="utf-8").write("\n".join(rows) + "\n")
     with pytest.raises(storage.LedgerCorruption, match="broken hash chain"):
         A.latest_verification(root)
+
+
+def _repository_gates():
+    with open(os.path.join(A.REPO, ".polyctl", "gates.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def test_the_repositorys_gates_name_no_path_of_one_machine():
+    for name, gate in _repository_gates()["gates"].items():
+        run = gate["run"]
+        assert "$HOME" not in run, name
+        assert "${HOME}" not in run, name
+        assert "~" not in run, name
+        assert "Projects/" not in run, name
+        assert not any(os.path.isabs(word) for word in shlex.split(run)), name
+
+
+def test_the_repository_runs_its_suite_once_in_every_profile():
+    spec = _repository_gates()
+    suite = [name for name, gate in spec["gates"].items()
+             if "pytest" in gate["run"] or "scripts/gate.sh" in gate["run"]]
+    assert suite == ["pytest-full"], suite
+    assert not any("targeted" in name for name in spec["gates"])
+    for profile, names in spec["profiles"].items():
+        for name in names:
+            assert name in spec["gates"], (profile, name)
+        assert names.count("pytest-full") == 1, profile
+    assert spec["default_profile"] in spec["profiles"]
+
+
+def test_the_suite_gate_runs_from_the_checkouts_own_venv_and_skips_nothing():
+    run = _repository_gates()["gates"]["pytest-full"]["run"]
+    words = shlex.split(run)
+    assert words[:2] == ["sh", "scripts/gate.sh"]
+    assert "-rs" in words
+    for flag in ("-k", "-m", "--deselect", "--ignore", "--ignore-glob",
+                 "--lf", "--last-failed", "-x", "--exitfirst"):
+        assert flag not in words, flag
+    assert not any(word.startswith("tests/") or word.endswith(".py") for word in words)
+    assert os.path.isfile(os.path.join(A.REPO, "scripts", "gate.sh"))

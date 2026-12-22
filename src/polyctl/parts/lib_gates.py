@@ -409,8 +409,8 @@ def _run_hook(argv, payload, cwd, env, timeout):
     """
     import signal
     import threading
-    group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt"
-             else {"start_new_session": True})
+    from . import procs
+    group = procs.process_group_kwargs()
     try:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, **group)

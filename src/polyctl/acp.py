@@ -12,7 +12,6 @@ sends back is answered as a method this client does not have, since it declares 
 that is not JSON is passed over.
 """
 import json
-import os
 import queue
 import signal
 import subprocess
@@ -61,21 +60,6 @@ def answer_text(updates):
     for update in updates or []:
         _take(parts, update)
     return "".join(parts)
-
-
-def _group(suspended=False):
-    """Start the agent as the leader of its own process group, so stopping it stops what it started.
-
-    With `suspended`, the process is also started with CREATE_SUSPENDED so polyctl can verify and resume it
-    inside a Windows job before its main thread runs (WIN-JOB).
-    """
-    if os.name == "nt" or suspended:
-        from . import procs
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        if suspended:
-            flags |= procs.CREATE_SUSPENDED
-        return {"creationflags": flags}
-    return {"start_new_session": True}
 
 
 def _stop(proc, tree=True):
@@ -191,7 +175,7 @@ def probe(argv, cwd, timeout=PROBE_TIMEOUT, sessions=False, env=None):
     try:
         proc = subprocess.Popen(list(argv), cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                **_group())
+                                **procs.process_group_kwargs())
     except OSError as exc:
         raise ProbeError(f"could not start {argv[0]}: {exc}") from exc
     lines = queue.Queue()
@@ -251,7 +235,7 @@ class Session:
         try:
             self.proc = subprocess.Popen(list(argv), cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                         **_group(suspended=suspended))
+                                         **procs.process_group_kwargs(suspended=suspended))
         except OSError as exc:
             raise ProbeError(f"could not start {argv[0]}: {exc}") from exc
         # A session that fails to start after its agent did - no thread left for the reader - stops the agent: nobody

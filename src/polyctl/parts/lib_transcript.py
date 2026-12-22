@@ -2179,18 +2179,15 @@ def busy(cfg, adapter):
     if not msgs or not os.path.exists(msgs):
         return "unknown", None, ""
     age = int(time.time() - last_write(msgs, transcript_shape(adapter)))
-    status, desc = "", ""
+    desc = ""
     if meta and os.path.exists(meta):
         try:
             m = json.load(open(meta, encoding=UTF8))
-            status = m.get(
-                (adapter.get("busy") or {}).get("status_field", "status"), "")
             desc = m.get(
                 (adapter.get("busy") or {}).get("description_field", "description"), "") or ""
         except Exception:
             pass
     idle_s = (adapter.get("busy") or {}).get("idle_seconds", 240)
-    running = status in ((adapter.get("busy") or {}).get("running_values") or [])
 
     # A freshly-written transcript does not mean a live turn. The file keeps its
     # mtime after the process exits, so a killed agent reads as WORKING for the
@@ -2213,7 +2210,7 @@ def busy(cfg, adapter):
     elif age < idle_s:
         state = "slowing"
     else:
-        state = "idle" if not running else "idle"
+        state = "idle"
     return state, age, desc
 
 
@@ -3322,13 +3319,13 @@ def run_as_group(argv, timeout, **popen):
     stopped. `capture_output` and `input` are taken as subprocess.run takes them.
     """
     import signal
+    from . import procs
     if popen.pop("capture_output", False):
         popen.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     given = popen.pop("input", None)
     if given is not None:
         popen["stdin"] = subprocess.PIPE
-    group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if os.name == "nt"
-             else {"start_new_session": True})
+    group = procs.process_group_kwargs()
     proc = subprocess.Popen(argv, **popen, **group)
     try:
         out, err = proc.communicate(given, timeout=timeout)

@@ -294,6 +294,30 @@ def _usable_key(name):
             and not any(ch in name for ch in "/\\\0\n\r"))
 
 
+def _select_project_key(real, base, held, *, require_usable_base=False):
+    """Select an unheld project key from `.polyctl/project-key`, `base`, or a SHA-256 suffix."""
+    held_lower = {name.lower() for name in held}
+    recorded = os.path.join(real, ".polyctl", PROJECT_KEY_FILE)
+    try:
+        with open(recorded, encoding=UTF8) as fh:
+            mark = json.load(fh)
+    except (OSError, ValueError):
+        mark = {}
+    wanted = mark.get("key") if isinstance(mark, dict) and mark.get("root") == real else None
+    if _usable_key(wanted) and wanted.lower() not in held_lower:
+        return wanted
+    if (not require_usable_base or _usable_key(base)) and base.lower() not in held_lower:
+        return base
+    digest = hashlib.sha256(real.encode(UTF8)).hexdigest()
+    mine = next((f"{base}-{digest[:length]}" for length in (8, 12, 16, 64)
+                 if f"{base}-{digest[:length]}".lower() not in held_lower), None)
+    suffix = 2
+    while mine is None or mine.lower() in held_lower:
+        mine = f"{base}-{digest}-{suffix}"
+        suffix += 1
+    return mine
+
+
 def project_key(root):
     """The name a project's files outside its tree are kept under (#66).
 
@@ -327,7 +351,6 @@ def project_key(root):
         return mine
     from .storage import _exclusive_lock, replace_file_durably, replace_in_tree
     registry = project_registry_path()
-    recorded = os.path.join(real, ".polyctl", PROJECT_KEY_FILE)
     registered = False
     try:
         with _exclusive_lock(registry + ".lock"):
@@ -337,24 +360,7 @@ def project_key(root):
             if mine is None:
                 held = {name.lower() for name, row in known.items()
                         if row.get("root") != real and os.path.isdir(os.path.join(row["root"], ".polyctl"))}
-                try:
-                    with open(recorded, encoding=UTF8) as fh:
-                        mark = json.load(fh)
-                except (OSError, ValueError):
-                    mark = {}
-                wanted = mark.get("key") if isinstance(mark, dict) and mark.get("root") == real else None
-                if _usable_key(wanted) and wanted.lower() not in held:
-                    mine = wanted
-                elif base.lower() not in held:
-                    mine = base
-                else:
-                    digest = hashlib.sha256(real.encode(UTF8)).hexdigest()
-                    mine = next((f"{base}-{digest[:length]}" for length in (8, 12, 16, 64)
-                                 if f"{base}-{digest[:length]}".lower() not in held), None)
-                    suffix = 2
-                    while mine is None or mine.lower() in held:
-                        mine = f"{base}-{digest}-{suffix}"
-                        suffix += 1
+                mine = _select_project_key(real, base, held)
                 known = {name: row for name, row in known.items() if name.lower() != mine.lower()}
                 known[mine] = {"root": real, "at": int(time.time())}
                 replace_file_durably(registry, json.dumps(known, indent=1, sort_keys=True).encode("utf-8"))
@@ -644,6 +650,21 @@ def forget_project(root):
 
 REGISTRY_STATES = ("active", "archived", "done")
 REGISTRY_INSTALLS = ("managed", "standalone")
+REGISTRY_FIELDS = ("state", "tier", "managed", "install", "mode", "seen")
+
+
+class RegistryEventError(OSError):
+    """Raised when projects.json was updated, but its `registry-set` event could not be appended."""
+
+    def __init__(self, path, reason=None):
+        self.path = path
+        self.reason = reason or "event write failed"
+        super().__init__(
+            f"the registry changed but the registry-set event was not written to {path}: {self.reason}"
+        )
+
+
+_last_registry_event_error = None
 
 
 def _registry_actor():
@@ -656,6 +677,8 @@ def _registry_actor():
 
 def emit_registry_event(key, old, new, undo, by=None):
     """Append one `registry-set` event to ~/.polyctl/events.jsonl without raising into the caller."""
+    global _last_registry_event_error
+    _last_registry_event_error = None
     path = events_path()
     try:
         from .storage import _exclusive_lock
@@ -685,8 +708,22 @@ def emit_registry_event(key, old, new, undo, by=None):
                 print(f"polyctl: {path} was not held to its bound: {type(exc).__name__}: {exc}", file=sys.stderr)
         return row
     except Exception as exc:
-        print(f"polyctl: the registry-set event was not written to {path}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        reason = f"{type(exc).__name__}: {exc}"
+        _last_registry_event_error = (path, reason)
+        print(f"polyctl: the registry-set event was not written to {path}: {reason}", file=sys.stderr)
         return None
+
+
+def _emit_registry_event_or_raise(key, old, new, undo, by=None):
+    global _last_registry_event_error
+    _last_registry_event_error = None
+    row = emit_registry_event(key, old, new, undo, by=by)
+    if row is None:
+        err = _last_registry_event_error
+        path = err[0] if err else events_path()
+        reason = err[1] if err else "event write failed"
+        raise RegistryEventError(path, reason)
+    return row
 
 
 def _load_registry_raw(path):
@@ -707,25 +744,7 @@ def _write_registry_raw(path, data):
 def _choose_registry_key(known, real):
     base = os.path.basename(real.rstrip("/\\")) or "root"
     held = {name.lower() for name in known}
-    recorded = os.path.join(real, ".polyctl", PROJECT_KEY_FILE)
-    try:
-        with open(recorded, encoding=UTF8) as fh:
-            mark = json.load(fh)
-    except (OSError, ValueError):
-        mark = {}
-    wanted = mark.get("key") if isinstance(mark, dict) and mark.get("root") == real else None
-    if _usable_key(wanted) and wanted.lower() not in held:
-        return wanted
-    if _usable_key(base) and base.lower() not in held:
-        return base
-    digest = hashlib.sha256(real.encode(UTF8)).hexdigest()
-    mine = next((f"{base}-{digest[:length]}" for length in (8, 12, 16, 64)
-                 if f"{base}-{digest[:length]}".lower() not in held), None)
-    suffix = 2
-    while mine is None or mine.lower() in held:
-        mine = f"{base}-{digest}-{suffix}"
-        suffix += 1
-    return mine
+    return _select_project_key(real, base, held, require_usable_base=True)
 
 
 def _validate_registry_field(field, value):
@@ -751,15 +770,23 @@ def _validate_registry_field(field, value):
         raise ValueError(f"unknown registry field {field!r}")
 
 
+def _registry_set_command(key, field, value):
+    import shlex
+    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return f"polyctl -g projects set {shlex.quote(key)} {shlex.quote(field)} {shlex.quote(encoded)}"
+
+
+def _registry_unset_command(key, field):
+    import shlex
+    return f"polyctl -g projects unset {shlex.quote(key)} {shlex.quote(field)}"
+
+
 def _forget_undo_command(key, old_row):
     import shlex
     parts = [f"polyctl -g projects add {shlex.quote(str(old_row['root']))}"]
-    if "state" in old_row:
-        parts.append(f"polyctl -g projects state {shlex.quote(key)} {shlex.quote(str(old_row['state']))}")
-    if "tier" in old_row:
-        parts.append(f"polyctl -g projects tier {shlex.quote(key)} {old_row['tier']}")
-    if "managed" in old_row:
-        parts.append(f"polyctl -g projects {'manage' if old_row['managed'] else 'unmanage'} {shlex.quote(key)}")
+    for field in REGISTRY_FIELDS:
+        if field in old_row:
+            parts.append(_registry_set_command(key, field, old_row[field]))
     return " && ".join(parts)
 
 
@@ -787,13 +814,12 @@ def registry_add(path, by=None):
         _write_registry_raw(registry, known)
         did_add = True
     if did_add:
-        emit_registry_event(added_key, None, added_row, f"polyctl -g projects forget {shlex.quote(added_key)}", by=by)
+        _emit_registry_event_or_raise(added_key, None, added_row, f"polyctl -g projects forget {shlex.quote(added_key)}", by=by)
     return added_key, dict(added_row), True
 
 
 def registry_set_field(key, field, value, by=None):
     """Update one optional v2 field on `key` under lock without touching other rows; returns `(old_row, new_row)`."""
-    import shlex
     from .storage import _exclusive_lock
     _validate_registry_field(field, value)
     registry = project_registry_path()
@@ -807,19 +833,34 @@ def registry_set_field(key, field, value, by=None):
         new_row[field] = value
         known[key] = new_row
         _write_registry_raw(registry, known)
-    if field == "state":
-        undo = f"polyctl -g projects state {shlex.quote(key)} {old_row['state']}" if "state" in old_row else f"unset state on {key}"
-    elif field == "tier":
-        undo = f"polyctl -g projects tier {shlex.quote(key)} {old_row['tier']}" if "tier" in old_row else f"unset tier on {key}"
-    elif field == "managed":
-        undo = (
-            f"polyctl -g projects {'manage' if old_row.get('managed') else 'unmanage'} {shlex.quote(key)}"
-            if "managed" in old_row
-            else f"polyctl -g projects {'unmanage' if value else 'manage'} {shlex.quote(key)}"
-        )
+    if field in old_row:
+        undo = _registry_set_command(key, field, old_row[field])
     else:
-        undo = f"restore {key} {field}"
-    emit_registry_event(key, old_row, new_row, undo, by=by)
+        undo = _registry_unset_command(key, field)
+    _emit_registry_event_or_raise(key, old_row, new_row, undo, by=by)
+    return old_row, new_row
+
+
+def registry_unset_field(key, field, by=None):
+    """Remove one optional v2 field from `key` under lock without touching other rows; returns `(old_row, new_row)`."""
+    from .storage import _exclusive_lock
+    if field not in REGISTRY_FIELDS:
+        raise ValueError(f"unknown registry field {field!r}")
+    registry = project_registry_path()
+    with _exclusive_lock(registry + ".lock"):
+        known = _load_registry_raw(registry)
+        row = known.get(key)
+        if not isinstance(row, dict) or not row.get("root"):
+            raise KeyError(key)
+        if field not in row:
+            raise LookupError(f"field not set: {field} on {key}")
+        old_row = dict(row)
+        new_row = dict(old_row)
+        del new_row[field]
+        known[key] = new_row
+        _write_registry_raw(registry, known)
+    undo = _registry_set_command(key, field, old_row[field])
+    _emit_registry_event_or_raise(key, old_row, new_row, undo, by=by)
     return old_row, new_row
 
 
@@ -834,8 +875,12 @@ def registry_forget(key, by=None):
             raise KeyError(key)
         old_row = dict(known.pop(key))
         _write_registry_raw(registry, known)
-    emit_registry_event(key, old_row, None, _forget_undo_command(key, old_row), by=by)
+    _emit_registry_event_or_raise(key, old_row, None, _forget_undo_command(key, old_row), by=by)
     return old_row
+
+
+ADOPT_MAX_DEPTH = 6
+ADOPT_MAX_DIRS = 20000
 
 
 def registry_adopt(tree_path, by=None):
@@ -846,19 +891,31 @@ def registry_adopt(tree_path, by=None):
     if not os.path.isdir(expanded):
         raise ValueError(f"not a directory: {tree_path}")
     tree_real = os.path.realpath(expanded)
+    tree_prefix = tree_real if tree_real.endswith(os.sep) else tree_real + os.sep
+    max_depth = ADOPT_MAX_DEPTH
+    max_dirs = ADOPT_MAX_DIRS
     discovered = []
     seen_dirs = set()
+    visited = 0
     for dirpath, dirnames, filenames in os.walk(tree_real, topdown=True, followlinks=False):
-        dirnames[:] = sorted(
-            d for d in dirnames
-            if d not in (".git", "node_modules", ".venv", "__pycache__") and not os.path.islink(os.path.join(dirpath, d))
-        )
+        visited += 1
+        if visited > max_dirs:
+            raise ValueError(f"scan stopped after {max_dirs} directories under {tree_real}: name a narrower path")
+        rel = os.path.relpath(dirpath, tree_real)
+        depth = 0 if rel == os.curdir else rel.count(os.sep) + 1
+        if depth >= max_depth:
+            dirnames[:] = []
+        else:
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d not in (".git", "node_modules", ".venv", "__pycache__") and not os.path.islink(os.path.join(dirpath, d))
+            )
         if ".polyctl-project" in filenames:
             marker = os.path.join(dirpath, ".polyctl-project")
             if os.path.islink(marker):
                 continue
             cand_real = os.path.realpath(dirpath)
-            if cand_real != tree_real and not cand_real.startswith(tree_real + os.sep):
+            if cand_real != tree_real and not cand_real.startswith(tree_prefix):
                 continue
             if cand_real not in seen_dirs:
                 seen_dirs.add(cand_real)
@@ -880,7 +937,7 @@ def registry_adopt(tree_path, by=None):
         if added:
             _write_registry_raw(registry, known)
     for key, new_row in added:
-        emit_registry_event(key, None, new_row, f"polyctl -g projects forget {shlex.quote(key)}", by=by)
+        _emit_registry_event_or_raise(key, None, new_row, f"polyctl -g projects forget {shlex.quote(key)}", by=by)
     return added
 
 

@@ -476,6 +476,13 @@ def cmd_watch(cfg, args):
     if getattr(args, "port", None) is not None:
         print("polyctl watch: --port is the port of --web; add --web to serve the pages", file=sys.stderr)
         return 2
+    interval = getattr(args, "interval", None)
+    if isinstance(interval, bool) or not isinstance(interval, int) or interval < 1:
+        print(
+            f"polyctl watch: --interval {interval}: refresh interval must be at least 1 second",
+            file=sys.stderr,
+        )
+        return 2
     if not A.terminal():
         # A pipe, a log or a dumb terminal gets the panel once. Looping there wrote the alternate
         # screen and a clear before every frame into whatever read it, and never ended (CLI-ROBUST).

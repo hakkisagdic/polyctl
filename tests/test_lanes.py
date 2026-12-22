@@ -6,6 +6,7 @@ checkout on a branch of its own, prepares it from the lane settings and reports 
 when every step passed; `polyctl lane remove` refuses a lane that holds work nobody committed.
 """
 import json
+import math
 import os
 import signal
 import subprocess
@@ -77,6 +78,20 @@ def _group_alive(pid):
     return True
 
 
+def _timeout_scale():
+    """Multiplier for wait bounds on a loaded machine: FAB_TIMEOUT_SCALE in 1..5, default 1."""
+    raw = os.environ.get("FAB_TIMEOUT_SCALE", "").strip()
+    if not raw:
+        return 1.0
+    try:
+        value = float(raw)
+    except ValueError:
+        return 1.0
+    if not math.isfinite(value):
+        return 1.0
+    return min(5.0, max(1.0, value))
+
+
 def _until(condition, seconds=20.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -90,18 +105,20 @@ def _start_in_a_process(root, tmp_path, item):
     """`polyctl lane start <item>` as its own process, returned once its record names the post-create command. It finds the
     machine calm, as every test's polyctl does (MACHINE-PRESSURE). A loaded machine starts a Python process, a worktree and
     the command slowly, so the bound is generous: a passing run returns at once (TEST-TIMING-2)."""
+    scale = _timeout_scale()
     env = dict(os.environ, HOME=str(tmp_path / "home"), PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE="1")
     polyctl = subprocess.Popen(CALM_POLYCTL + ["-C", root, "lane", "start", item], env=env,
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if not _until(lambda: ((A.lane_record(root, item) or {}).get("command") or {}).get("pid"), 90):
+    if not _until(lambda: ((A.lane_record(root, item) or {}).get("command") or {}).get("pid"), 90 * scale):
         polyctl.kill()
-        pytest.fail(polyctl.communicate(timeout=30)[0].decode("utf-8", "replace"))
+        pytest.fail(polyctl.communicate(timeout=30 * scale)[0].decode("utf-8", "replace"))
     return polyctl, A.lane_record(root, item)["command"]["pid"]
 
 
-# The command starts a process of its own and waits: stopping the command must reach both.
+# The command starts a process of its own and waits longer than the maximum scaled wait bound (120 * 5 = 600s),
+# so a broken stop cannot pass by letting the sleeper exit first: stopping the command must reach both.
 LINGERING = [sys.executable, "-c", "import subprocess, sys, time; "
-             "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)"]
+             "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(900)']); time.sleep(900)"]
 
 
 def test_a_ready_item_gets_a_worktree_of_its_own_on_its_own_branch_beside_the_main_checkout(project, tmp_path,
@@ -328,12 +345,23 @@ def test_a_signal_that_stops_polyctl_while_it_prepares_a_lane_stops_the_command_
     (Path(root) / ".venv").mkdir()
     _configure_lanes(root, {"link_paths": [".venv"], "post_create": LINGERING})
     polyctl, command = _start_in_a_process(root, tmp_path, "B")
+    scale = _timeout_scale()
+    wait = 120 * scale
 
-    polyctl.send_signal(getattr(signal, signame))
+    try:
+        polyctl.send_signal(getattr(signal, signame))
 
-    said = polyctl.communicate(timeout=120)[0].decode("utf-8", "replace")          # a loaded machine (TEST-TIMING-2)
-    assert polyctl.returncode == 130 and "lane B not ready: polyctl was stopped" in said, said
-    assert _until(lambda: not _group_alive(command), 30)       # the command and what it started
+        said = polyctl.communicate(timeout=wait)[0].decode("utf-8", "replace")          # a loaded machine (TEST-TIMING-2)
+        assert polyctl.returncode == 130 and "lane B not ready: polyctl was stopped" in said, said
+        assert _until(lambda: not _group_alive(command), wait), (
+            f"process group {command} still alive after {wait:g}s (FAB_TIMEOUT_SCALE={scale:g})"
+        )       # the command and what it started
+    finally:
+        if _group_alive(command):
+            try:
+                os.killpg(command, signal.SIGKILL)
+            except OSError:
+                pass
     record = A.lane_record(root, "B")
     assert record["state"] == "failed" and "stopped" in record["problem"] and record["prepared"] == [".venv"]
     assert "command" not in record and "process" not in record
@@ -351,22 +379,30 @@ def test_a_command_a_killed_start_left_running_keeps_the_lane_preparing_until_re
     _board(root)
     _configure_lanes(root, {"post_create": LINGERING})
     polyctl, command = _start_in_a_process(root, tmp_path, "B")
+    scale = _timeout_scale()
 
-    polyctl.kill()                                                   # nothing polyctl can catch
-    polyctl.communicate(timeout=30)
+    try:
+        polyctl.kill()                                                   # nothing polyctl can catch
+        polyctl.communicate(timeout=30 * scale)
 
-    assert _group_alive(command)
-    row = A.lane_rows(root)[0]
-    assert row["state"] == "preparing" and f"process {command}" in row["held"]
-    assert cli.cmd_lane(project, _args("list")) == 0
-    assert f"process {command}" in capsys.readouterr().out
+        assert _group_alive(command)
+        row = A.lane_rows(root)[0]
+        assert row["state"] == "preparing" and f"process {command}" in row["held"]
+        assert cli.cmd_lane(project, _args("list")) == 0
+        assert f"process {command}" in capsys.readouterr().out
 
-    assert cli.cmd_lane(project, _args("remove", "B")) == 0
+        assert cli.cmd_lane(project, _args("remove", "B")) == 0
 
-    out = capsys.readouterr().out
-    assert f"stop the post-create command polyctl left running (process {command})" in out
-    assert not _group_alive(command) and not (tmp_path / "proj-lanes").exists()
-    assert A.lane_records(root) == [] and _git(root, "branch", "--list", "lane/*") == ""
+        out = capsys.readouterr().out
+        assert f"stop the post-create command polyctl left running (process {command})" in out
+        assert not _group_alive(command) and not (tmp_path / "proj-lanes").exists()
+        assert A.lane_records(root) == [] and _git(root, "branch", "--list", "lane/*") == ""
+    finally:
+        if _group_alive(command):
+            try:
+                os.killpg(command, signal.SIGKILL)
+            except OSError:
+                pass
 
 
 def test_a_lane_whose_directory_was_deleted_by_hand_is_removed_with_its_branch(project, tmp_path, capsys):
@@ -468,3 +504,12 @@ def test_polyctl_remove_refuses_while_a_lane_stands(project, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "remove refused" in out and "`polyctl lane remove B`" in out
     assert (Path(root) / ".polyctl" / "lanes" / "B.json").is_file() and (Path(root) / ".polyctl-project").is_file()
+
+
+def test_timeout_scale_reads_and_clamps_fab_timeout_scale(monkeypatch):
+    monkeypatch.delenv("FAB_TIMEOUT_SCALE", raising=False)
+    assert _timeout_scale() == 1.0
+    for raw, expected in (("1", 1.0), ("2.5", 2.5), ("5", 5.0), ("0", 1.0),
+                          ("-3", 1.0), ("9", 5.0), ("nan", 1.0), ("inf", 1.0), ("bad", 1.0)):
+        monkeypatch.setenv("FAB_TIMEOUT_SCALE", raw)
+        assert _timeout_scale() == expected

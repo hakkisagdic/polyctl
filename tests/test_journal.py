@@ -9,6 +9,7 @@ and 300 ms did not ensure it finished. Kill at storage checkpoints after a compl
 so every platform must preserve the exact old or new state (WINDOWS-TESTS-8).
 """
 import json
+import math
 import os
 import subprocess
 import sys
@@ -471,29 +472,43 @@ def test_a_mail_whose_mark_the_busy_store_could_not_take_goes_once_more(project,
     raise_disk()                                          # ...and records it: no third mail
     assert mails == ["proj: disk", "proj: disk"] and A.load_alarms()["proj:disk"]["red_sent"] is not None
 
+def _timeout_scale():
+    """Multiplier for wait bounds on a loaded machine: FAB_TIMEOUT_SCALE in 1..5, default 1."""
+    raw = os.environ.get("FAB_TIMEOUT_SCALE", "").strip()
+    if not raw:
+        return 1.0
+    try:
+        value = float(raw)
+    except ValueError:
+        return 1.0
+    if not math.isfinite(value):
+        return 1.0
+    return min(5.0, max(1.0, value))
+
+
 LEASE_CONTENDER = """
 import os, sys, time
-sys.path.insert(0, {src!r})
-from polyctl import cli, lib as A
-journal, me, other, gate = sys.argv[1:5]
-real = A._pid_alive
-def judged_after_both_read(pid):          # a lease read as a holder's pid was judged after both reviews read it
-    open(gate + "." + me, "w").close()
-    deadline = time.time() + 10
-    while not os.path.exists(gate + "." + other) and time.time() < deadline:
+journal, me, other, marker, wait = sys.argv[1:6]
+lease = None
+try:
+    sys.path.insert(0, {src!r})
+    from polyctl import cli
+    lease = cli._section_lease(journal)       # OS lock held until the other review has answered
+    print("HOLDS" if lease is not None else "refused", flush=True)
+finally:
+    open(marker + "." + me, "w").close()
+try:
+    deadline = time.monotonic() + float(wait)
+    while not os.path.exists(marker + "." + other) and time.monotonic() < deadline:
         time.sleep(0.01)
-    return real(pid)
-A._pid_alive = judged_after_both_read
-while not os.path.exists(gate):
-    time.sleep(0.005)
-lease = cli._section_lease(journal)       # held while the process keeps it
-print("HOLDS" if lease is not None else "refused", flush=True)
-time.sleep(1.5)                           # asking its sections, the lease held
+finally:
+    if lease is not None:
+        lease.close()
 """
 
 
 def test_two_reviews_that_find_a_dead_holder_do_not_both_hold_the_lease(tmp_path):
-    """JOURNAL-7-2: both read a lease whose holder had ended, both replaced it, and both asked and paid."""
+    """JOURNAL-7-2: two concurrent reviews over a stale lease file cannot both hold the OS lock."""
     journal = str(tmp_path / "sections" / "abc.jsonl")
     os.makedirs(os.path.dirname(journal))
     ended = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -502,15 +517,23 @@ def test_two_reviews_that_find_a_dead_holder_do_not_both_hold_the_lease(tmp_path
         json.dump({"pid": ended.pid, "start": 1}, fh)
     script = tmp_path / "contender.py"
     script.write_text(LEASE_CONTENDER.format(src=SRC), encoding="utf-8")
-    gate = str(tmp_path / "go")
-    reviews = [subprocess.Popen([sys.executable, str(script), journal, me, other, gate],
-                                stdout=subprocess.PIPE, text=True)
+    scale = _timeout_scale()
+    wait = 120 * scale
+    marker = str(tmp_path / "answered")
+    reviews = [subprocess.Popen([sys.executable, str(script), journal, me, other, marker, str(wait)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                for me, other in (("one", "two"), ("two", "one"))]
-    time.sleep(1.0)
-    open(gate, "w").close()
-    answers = [review.communicate(timeout=60)[0].strip() for review in reviews]
+    try:
+        results = [review.communicate(timeout=wait + 30 * scale) for review in reviews]
+    finally:
+        for review in reviews:
+            if review.poll() is None:
+                review.kill()
+                review.wait()
+    answers = [out.strip() for out, _ in results]
+    errors = [err.strip() for _, err in results if err.strip()]
 
-    assert sorted(answers) == ["HOLDS", "refused"]
+    assert sorted(answers) == ["HOLDS", "refused"], f"answers={answers!r}, stderr={errors!r}"
 
 
 def test_a_review_that_finds_the_lease_held_asks_nothing(project, tmp_path, monkeypatch):

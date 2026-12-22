@@ -132,7 +132,7 @@ def _gain_project(cfg, project, when, days):
 def _gain_daily(project, days, turns):
     """Spend and landings per day, for the last `days` days that end today."""
     days = max(1, int(days or 14))
-    last = datetime.now().date()
+    last = datetime.fromtimestamp(time.time()).date()
     first = last - timedelta(days=days - 1)
     spend, landed = {}, {}
     # The day is the turn's own: a long session that crossed midnight is charged where each turn started.
@@ -226,7 +226,7 @@ def cmd_gain(cfg, args):
         _gain_show(project, args)
     if getattr(args, "all", False) and len(projects) > 1:
         total = _gain_totals(projects)
-        print(f"\n{b}total{reset}      {total['slices']} slice(s) · {_gain_number(total['spend'])} spent in "
+        print(f"\n{C['b']}total{C['reset']}      {total['slices']} slice(s) · {_gain_number(total['spend'])} spent in "
               f"{total['turns']} turn(s)")
     return 0
 

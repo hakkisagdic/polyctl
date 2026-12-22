@@ -64,6 +64,13 @@ ${ARSENAL_RECORDS_DIR:-${XDG_STATE_HOME:-~/.local/state}/arsenal/records}/<tool>
 
 `polyctl` kendi `verify`, `review`, `commit-ok` ve `commit` sonuçlarını `tool:"polyctl"` ile **yalnızca kayıt kökü dizini zaten varsa** yazar. Kök dizin yoksa hiçbir dosya veya dizin oluşturulmaz ve davranış değişmez. Geri almak için kayıt kökü dizinini kaldırmak yeterlidir.
 
+İsteğe bağlı ortam değişkenleri `polyctl` tarafından yazılan kayıtların bağlam alanlarını doldurur (tanımsız veya boş değerler `null` yazılır; değerler uzunluk kırpmasından önce gizli desen maskesinden ve `$HOME` -> `~` çevirisinden geçer):
+
+- `ARSENAL_ITEM` — `item` alanını doldurur.
+- `ARSENAL_LANE` — `lane` alanını doldurur.
+- `ARSENAL_RUN` — `run` alanını doldurur.
+- `ARSENAL_SOURCE` — `source` alanını doldurur.
+
 Makine olay günlüğü `~/.polyctl/events.jsonl` ve proje defterleri (`.polyctl/ledger/`) bu sözleşmeden etkilenmez; biçimleri, zincirleri ve kanca çıkış kodları aynı kalır.
 
 ## Tek çağırma biçimi

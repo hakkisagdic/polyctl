@@ -1,5 +1,6 @@
 """FAB-3556: the API reviewer reads its key from a 0600 file named in review.api_providers (`file:<path>`)."""
 import os
+import threading
 
 import pytest
 
@@ -103,6 +104,27 @@ def test_a_directory_is_refused(monkeypatch, tmp_path, endpoint, capsys):
     _refused(monkeypatch, tmp_path, endpoint, capsys, folder, "not a regular file")
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no mkfifo on this platform")
+def test_a_fifo_is_refused_without_waiting_for_a_writer(tmp_path):
+    path = tmp_path / "fifo.key"
+    os.mkfifo(path)
+    outcome = {}
+
+    def read():
+        try:
+            api_review._read_key_file(str(path))
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(5)
+
+    assert not reader.is_alive(), "reading a FIFO waited for a writer instead of refusing it"
+    assert isinstance(outcome.get("error"), ValueError)
+    assert "not a regular file" in str(outcome["error"])
+
+
 def test_a_missing_file_is_refused(monkeypatch, tmp_path, endpoint, capsys):
     _refused(monkeypatch, tmp_path, endpoint, capsys, tmp_path / "absent.key", "cannot be opened")
 
@@ -119,6 +141,12 @@ def test_a_key_with_a_non_ascii_character_is_refused_without_naming_it(monkeypat
 
 def test_an_empty_file_is_refused(monkeypatch, tmp_path, endpoint, capsys):
     path = _key_file(tmp_path, b"\n")
+    _refused(monkeypatch, tmp_path, endpoint, capsys, path, "holds no key")
+
+
+@pytest.mark.parametrize("content", [b" ", b"   \n", b"\t\n"])
+def test_a_file_holding_only_whitespace_is_refused(monkeypatch, tmp_path, endpoint, capsys, content):
+    path = _key_file(tmp_path, content)
     _refused(monkeypatch, tmp_path, endpoint, capsys, path, "holds no key")
 
 

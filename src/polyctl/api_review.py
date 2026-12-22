@@ -168,9 +168,11 @@ def _read_key_file(path):
 
     The file is opened without following a link, and what is checked is the open descriptor, not the name: a regular
     file, the current user's own, with no permission for the group or others, of at most 4096 bytes. One trailing line
-    break is dropped; what is left must be printable ASCII, as an environment variable's key must.
+    break is dropped; what is left must hold more than whitespace and be printable ASCII, as an environment variable's
+    key must.
     """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0) \
+        | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -204,7 +206,7 @@ def _read_key_file(path):
         if data.endswith(tail):
             data = data[:-len(tail)]
             break
-    if not data:
+    if not data.strip():
         raise ValueError(f"{path} holds no key")
     try:
         key = data.decode("ascii")

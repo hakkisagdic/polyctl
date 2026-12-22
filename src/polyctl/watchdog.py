@@ -39,7 +39,7 @@ import math
 import os
 import re
 import subprocess
-import shutil
+import shutil  # noqa: F401  (tests monkeypatch W.shutil.which)
 import signal
 import sys
 import time
