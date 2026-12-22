@@ -39,6 +39,11 @@ ruleset lets one app alone create `okuma/**` tags. Until then the names are a cl
 A failure counts either way and stays until a new commit. Merging `main` in cleanly keeps the reading; resolving a
 conflict by hand asks for a new one.
 
+A pass written by an app's account (`…[bot]`) does not count, because such an account opens pull requests too.
+
+**Known gap:** anyone who can write to this repository can put a workflow on another branch that writes `inis-okuma` itself.
+Closing it needs an app of its own that writes the status, and a ruleset that counts only that app's.
+
 ## Holding a change
 
 The label `inis-beklet` keeps a pull request out until it is taken off.

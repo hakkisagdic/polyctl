@@ -20,6 +20,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONTEXT = "inis-okuma"
+PICTURE = re.compile(r"\.(png|jpe?g|gif|webp|ico|icns|woff2?|ttf|pdf)$", re.I)
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "")
 
@@ -83,6 +84,18 @@ def changed_paths(base, head, cwd=None):
             if path]
 
 
+def changed_lines(diff):
+    """The added and removed lines. A file header is told by its place: adding '++ x' gives a line '+++ x' that looks like one."""
+    inside = False
+    for line in diff.split("\n"):                 # splitlines also breaks at a form feed, and the rest would be lost
+        if line.startswith("diff --git "):
+            inside = False
+        elif line.startswith("@@ "):
+            inside = True
+        elif inside and line[:1] in ("+", "-"):
+            yield line[1:]
+
+
 def risks(config, pull, base, head, cwd=None):
     """Why the change needs a reader; an empty list when it needs none."""
     found = []
@@ -99,16 +112,15 @@ def risks(config, pull, base, head, cwd=None):
         kind = path_risk(config, path)
         if kind:
             return found + ["%s: %s" % (kind, path)]
-    read = [path for path in paths if not harmless(config, path)]
+    read = [path for path in paths if not harmless(config, path) and not PICTURE.search(path)]
     if read:
         # -a: a file Git calls binary is searched too, so a .gitattributes line hides nothing.
         diff = git("diff", "-a", "--no-renames", "--no-ext-diff", "--no-textconv", "-U0", base + "..." + head, "--",
                    *[":(literal)" + path for path in read], cwd=cwd)
-        for line in diff.splitlines():
-            if line[:1] in ("+", "-") and not line.startswith(("+++ ", "--- ")):
-                match = re.search(config["risky_content"], line[1:].lower())
-                if match:
-                    return found + ["content: " + match.group(0)]
+        for line in changed_lines(diff):
+            match = re.search(config["risky_content"], line.lower())
+            if match or "\0" in line:
+                return found + ["content: " + (match.group(0) if match else "not plain text")]
     return found
 
 
@@ -154,8 +166,12 @@ def reading(head, base, statuses, authors, cwd=None, tags=read_tags, tag_only=No
             return "failed", "reading FAILED (tag, %s): a new commit is needed" % head[:8]
         if "gecti" in found and not passed:
             passed = "read: tag, " + head[:8]
-        records = [record for record in (parse_status(status) for status in statuses(head)
-                                         if status["creator"]["login"] in authors) if record]
+        records = []
+        for status in statuses(head):
+            who, record = (status.get("creator") or {}).get("login") or "", parse_status(status)
+            # An app opens pull requests too, so the pass it writes is not a reading. Its failure counts.
+            if who in authors and record and not (record[2] and who.endswith("[bot]")):
+                records.append(record)
         for reader, _writer, good in records:
             if not good:
                 return "failed", "reading FAILED (%s, %s): a new commit is needed" % (reader, head[:8])
@@ -164,6 +180,8 @@ def reading(head, base, statuses, authors, cwd=None, tags=read_tags, tag_only=No
         head = before_clean_merge(head, base, cwd)
         if not head:
             break
+    else:
+        return "none", "more than 20 merges of the default branch: read the last commit again"
     return ("passed", passed) if passed else ("none", "waits for a reader")
 
 
@@ -185,8 +203,8 @@ def main():
         event = json.load(fh)
     name = os.environ["GITHUB_EVENT_NAME"]
     if name == "status":
-        numbers = [pull["number"] for pull in pages("commits/%s/pulls" % event["sha"])
-                   if pull["state"] == "open" and pull["head"]["sha"] == event["sha"]]
+        # The reading may stand on an older commit that a clean merge carries over, so every open pull request with it is looked at.
+        numbers = [pull["number"] for pull in pages("commits/%s/pulls" % event["sha"]) if pull["state"] == "open"]
     elif name == "workflow_dispatch":
         numbers = [int(event["inputs"]["pr"])]
     else:

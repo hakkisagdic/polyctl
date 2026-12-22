@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import reading  # noqa: E402
@@ -60,6 +61,16 @@ class Decision(unittest.TestCase):
                 self.git("reset", "-q", "--hard", "main")
                 self.write(path, text)
                 self.assertEqual(self.state(), "pending")
+
+    def test_a_line_that_looks_like_a_header_or_is_not_text(self):
+        for line in ("++ password", "-- password", "x\x0cpassword", "x\0y"):
+            with self.subTest(line):
+                self.git("reset", "-q", "--hard", "main")
+                self.write("src/search.txt", "one\n%s\n\n\ntwo\n" % line)
+                self.assertEqual(self.state(), "pending")
+        self.git("reset", "-q", "--hard", "main")
+        self.write("src/picture.png", "\0\0")
+        self.assertEqual(self.state(), "success")
 
     def test_a_moved_risky_file_waits(self):
         self.git("switch", "-q", "main")
@@ -135,6 +146,24 @@ class Decision(unittest.TestCase):
         self.assertEqual(self.state({old: good}), "success")
         self.assertEqual(self.state({old: bad}), "failure")
         self.assertEqual(self.state({old: bad, new: good}), "failure")
+
+    def test_a_long_chain_of_merges_is_read_again(self):
+        old = self.write("src/pay.txt", "x\n")
+        for number in range(21):
+            self.git("switch", "-q", "main")
+            self.write("src/search.txt", "one\n\n\n\n%d\n" % number)
+            self.git("switch", "-q", "work")
+            self.git("merge", "-q", "--no-edit", "main")
+        new = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.state({old: [status("okuma/agy", "failure")], new: [status("okuma/kiro", "success")]}), "pending")
+
+    def test_an_app_cannot_pass_a_change_and_a_status_may_have_no_author(self):
+        self.write("src/pay.txt", "x\n")
+        config = dict(CONFIG, authors=["owner", "app[bot]"])
+        with mock.patch.dict(globals(), CONFIG=config):
+            self.assertEqual(self.state([status("okuma/agy", "success", login="app[bot]")]), "pending")
+            self.assertEqual(self.state([status("okuma/agy", "failure", login="app[bot]")]), "failure")
+        self.assertEqual(self.state([dict(status("okuma/agy", "success"), creator=None)]), "pending")
 
     def test_a_merge_changed_by_hand_does_not(self):
         old = self.write("src/pay.txt", "x\n")
