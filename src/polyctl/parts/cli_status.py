@@ -724,7 +724,13 @@ def _shown_lines(text):
 def cmd_mail(cfg, args):
     cfg = _coordination_cfg(cfg, args)
     root = cfg["root"]
-    d = os.path.join(root, cfg["mailbox"])
+    if args.action in ("list", "read", "send", "ack", "sync"):
+        try:
+            d = A.mail_directory(root, cfg)
+        except OSError as exc:
+            print(f"mail {args.action} refused: {exc}", file=sys.stderr)
+            return 1
+        cfg = dict(cfg, mailbox=os.path.relpath(d, os.path.realpath(root)))
     if args.action in ("list", "read"):
         raw_role = (os.environ.get("POLYCTL_ROLE") or "").strip().lower()
         if raw_role and raw_role not in A.ROLES and raw_role != "person":
@@ -767,7 +773,6 @@ def cmd_mail(cfg, args):
         for f in visible:
             print(f"===== {A.shown_text(f)} =====\n{_shown_lines(open(os.path.join(d, f), encoding=UTF8).read())}")
     elif args.action == "send":
-        os.makedirs(d, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
         topic = A.safe_slug((args.topic or "note").lower())
         impl, arch = A.mail_names(cfg)

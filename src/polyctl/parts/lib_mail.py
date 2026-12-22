@@ -881,6 +881,13 @@ def from_watchdog(name):
     return name.startswith("watchdog-to-") or "-watchdog-to-" in name
 
 
+def mail_directory(root, cfg):
+    box = contained_mailbox(root, cfg.get("mailbox", "agent-mail"))
+    if box is None:
+        raise OSError("the mailbox must be a folder inside the project")
+    return box
+
+
 def write_mail(root, cfg, name, body, meta=None):
     """Every mail polyctl itself writes goes through here: envelope first, prose after.
 
@@ -891,7 +898,7 @@ def write_mail(root, cfg, name, body, meta=None):
     emptied is still searchable, and "how long did that request stand" has an
     answer after the file is gone.
     """
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
+    box = mail_directory(root, cfg)
     os.makedirs(box, exist_ok=True)
     meta = dict(meta or {})
     meta.setdefault("polyctl", 1)
@@ -1233,8 +1240,7 @@ def ingest_mail(root, cfg):
     """
     import stat
     from .storage import _exclusive_lock, replace_file_durably
-    os.makedirs(os.path.join(root, ".polyctl", "mail"), exist_ok=True)
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
+    box = mail_directory(root, cfg)
     with _exclusive_lock(os.path.join(root, ".polyctl", "mail", "write.lock")):
         known = {row.get("id") for row in mail_store_rows(root) if row.get("event") == "message"}
         views = set(os.listdir(box)) if os.path.isdir(box) else set()
@@ -1282,10 +1288,10 @@ def unhandled_messages(root):
 def handle_message(root, cfg, mid, by, outcome):
     """Record that a message was handled, by whom and how; its view file then goes, its record never (#80)."""
     import stat
+    view = os.path.join(mail_directory(root, cfg), mid)
     if mid not in unhandled_messages(root):
         return False
     _mail_store_append(root, {"event": "handled", "id": mid, "by": by, "outcome": outcome})
-    view = os.path.join(root, cfg.get("mailbox", "agent-mail"), mid)
     try:
         if stat.S_ISREG(os.lstat(view).st_mode):
             os.remove(view)
@@ -1317,7 +1323,7 @@ def sync_mail_view(root, cfg):
     must not also be able to erase the question.
     """
     from .storage import replace_file_durably
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
+    box = mail_directory(root, cfg)
     queue = set(unhandled_messages(root))
     restored, dropped = [], []
     for mid in sorted(queue):

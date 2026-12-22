@@ -444,7 +444,7 @@ def _planned_project_config_text(cfg):
 def _planned_runtime_config(root, cfg):
     """Apply load_config's runtime-only defaults to an in-memory document."""
     runtime = dict(cfg)
-    runtime.setdefault("root", root)
+    runtime["root"] = root
     runtime.setdefault("mailbox", "agent-mail")
     runtime.setdefault("reviews", "semantic-review")
     A.resolve_roles(root, runtime)

@@ -241,6 +241,24 @@ def test_manual_doctor_probes_reviewer_but_scheduled_check_does_not(
     assert calls == [project["root"]]
 
 
+def test_init_probes_the_selected_checkout_without_rewriting_the_saved_root(project, tmp_path, monkeypatch):
+    root = Path(project["root"])
+    config = root / ".polyctl" / "config.json"
+    raw = json.dumps(dict(project, root=str(tmp_path / "EXAMPLE-other-checkout"))).encode("utf-8")
+    config.write_bytes(raw)
+    probed = []
+
+    def successful_probe(cfg):
+        probed.append(cfg["root"])
+        return {"configured": True, "ok": True, "kind": "success", "reason": "EXAMPLE probe passed"}
+
+    monkeypatch.setattr(cli, "_reviewer_probe", successful_probe)
+
+    assert cli.cmd_init(project, _init_args(profile=None)) == 0
+    assert probed == [str(root)]
+    assert config.read_bytes() == raw
+
+
 
 def test_init_rejects_oversized_planned_profile_before_probe_or_write(
     tmp_path, monkeypatch, capsys
