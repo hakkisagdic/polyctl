@@ -12,6 +12,10 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ## [Unreleased]
 
+### Contributing
+
+- A pull request has one required test check, `inis-test`, and one reading check, `inis-okuma`: a change that touches security, credentials, money or messages waits until someone other than its writer has read that exact commit, and the label `inis-beklet` holds a change back. `.github/landing/README.md` has the rules (FAB-5107).
+
 ### Fixes
 
 - `conform_adapter` accepts an optional `wait` timeout in seconds (default 30) and reports a timed-out harness run as `the harness timed out after <N> s` instead of the raw exception object, so tests running under heavy load can pass a generous wait while real runs keep the 30 s cap and logs distinguish timeouts from harness errors (FAB-5511).

@@ -1,0 +1,49 @@
+# How a change lands on main
+
+A change lands as a pull request, with auto-merge on. GitHub merges it when both required checks pass on a branch
+that holds the newest `main`:
+
+| Check | What it says |
+|---|---|
+| `inis-test` | the whole test workflow passed (`.github/workflows/tests.yml`, last job) |
+| `inis-okuma` | the change is not on hold, and a risky one was read by someone other than its writer |
+
+Two settings make this a guarantee, and both are set outside this folder: a ruleset on `main` that requires the two
+checks with "Require branches to be up to date before merging", and "Allow auto-merge". GitHub's merge queue is for
+repositories an organization owns, so changes here land one at a time.
+
+## Landing a change
+
+```bash
+gh pr merge <number> --auto --merge   # merge as soon as the checks pass
+gh pr update-branch <number>          # main moved: bring it in; GitHub does not do this by itself
+```
+
+Update only the pull request that lands next. Every update runs the whole test workflow again. Do both as a person or
+an app: what a workflow's own token pushes or merges starts no other workflow.
+
+## Which changes need a reader
+
+`config.json` lists the paths and the words. A change is also risky with the label `risk-var`, from an account that is
+not listed, or past 150 files. Documents are not risky. When unsure, add a pattern or the label.
+
+The reader records the answer on the exact commit they read:
+
+- a tag, `okuma/gecti/<full sha>` for a pass or `okuma/ret/<full sha>` for a failure. Then start the `inis-okuma`
+  workflow with the pull request's number: no workflow of the default branch starts on a tag.
+- or a commit status `okuma/<reader>`, `success` or `failure`, with the description
+  `yazan=<writer>; kayit=<where the report is>`. Reader and writer have to differ.
+
+With the repository variable `INIS_OKUMA` set to `etiket`, a pass counts only as a tag. That is worth something once a
+ruleset lets one app alone create `okuma/**` tags. Until then the names are a claim: several agents share one account.
+A failure counts either way and stays until a new commit. Merging `main` in cleanly keeps the reading; resolving a
+conflict by hand asks for a new one.
+
+## Holding a change
+
+The label `inis-beklet` keeps a pull request out until it is taken off.
+
+## Changing these rules
+
+This folder and the workflows are themselves risky paths. The tests: `python3 -B .github/landing/test_reading.py`.
+A pull request from a fork gets a status too; its code is never run by the `inis-okuma` workflow.
