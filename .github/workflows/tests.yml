@@ -42,6 +42,22 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q -rs
 
+  # The one check a pull request needs from this workflow: every job above passed. .github/landing/README.md
+  landing:
+    name: inis-test
+    if: ${{ always() }}
+    needs: [ubuntu]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The landing rules' own tests
+        run: python3 -B .github/landing/test_reading.py
+      - name: Every test job passed
+        env:
+          RESULT: ${{ needs.ubuntu.result }}
+        run: echo "ubuntu, $RESULT"; test "$RESULT" = success
+
   trailers:
     # Each commit a push lands on main names the grant it was made under and has the tree that grant
     # names (COMMIT-TRAILER). Commits older than the first one carrying the trailers are history from
