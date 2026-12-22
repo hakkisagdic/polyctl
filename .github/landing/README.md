@@ -48,7 +48,8 @@ Closing it needs an app of its own that writes the status, and a ruleset that co
 
 ## Holding a change
 
-The label `inis-beklet` keeps a pull request out until it is taken off.
+The label `inis-beklet` keeps a pull request out until it is taken off. It also holds any other
+pull request opened from the same commit.
 
 ## Changing these rules
 

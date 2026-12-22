@@ -212,6 +212,19 @@ def decide(config, pull, base, statuses, cwd=None, **options):
     return {"passed": "success", "none": "pending"}[result], words + " | " + why[0]
 
 
+def read_pull(config, number):
+    """The pull request as it is now. A status belongs to a commit: a second pull request opened from the same commit could otherwise turn
+    the red status of a held one green. So the hold and risk labels of every open pull request with this head count for all of them."""
+    pull = api("pulls/%d" % number)
+    pull["same_head"] = [other for other in pages("pulls?state=open&base=" + config["default_branch"])
+                         if other["head"]["sha"] == pull["head"]["sha"] and other["number"] != number]
+    names = {label["name"] for label in pull["labels"]}
+    for other in pull["same_head"]:
+        pull["labels"] += [label for label in other["labels"]
+                           if label["name"] in (config["hold_label"], config["risk_label"]) and label["name"] not in names]
+    return pull
+
+
 def main():
     config = load_config()
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
@@ -228,14 +241,14 @@ def main():
     base = "origin/" + branch
     git("fetch", "-q", "--no-tags", "origin", "+refs/heads/%s:refs/remotes/%s" % (branch, base))
     for number in numbers:
-        pull = api("pulls/%d" % number)
+        pull = read_pull(config, number)
         if pull["state"] != "open" or pull["base"]["ref"] != branch:
             print("#%d does not land on %s" % (number, branch))
             continue
         head = pull["head"]["sha"]
         git("fetch", "-q", "--no-tags", "origin", "refs/pull/%d/head" % number)
         state, words = decide(config, pull, base, lambda sha: pages("commits/%s/statuses" % sha))
-        if state == "success" and config["hold_label"] in [label["name"] for label in api("pulls/%d" % number)["labels"]]:
+        if state == "success" and config["hold_label"] in [label["name"] for label in read_pull(config, number)["labels"]]:
             state, words = "failure", "on hold: label %s, set while this ran" % config["hold_label"]
         api("statuses/" + head, {
             "state": state, "context": CONTEXT, "description": words[:140],

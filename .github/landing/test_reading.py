@@ -217,6 +217,37 @@ class Decision(unittest.TestCase):
         self.assertEqual(self.state({old: [status("okuma/agy", "success")]}), "pending")
 
 
+class SameHead(unittest.TestCase):
+    def run_main(self, others, labels=()):
+        """main() for pull request 7 while others are open on the same commit: the states it writes."""
+        def pull(number, names):
+            return {"number": number, "state": "open", "draft": False, "node_id": "n", "labels": [{"name": name} for name in names],
+                    "user": {"login": "owner"}, "base": {"ref": "main"}, "head": {"sha": "s1"}, "auto_merge": None}
+        states, left = [], []
+
+        def api(path, data=None, *_rest):
+            if data is None:
+                return pull(7, labels)
+            states.append(data["state"])
+            return None
+        with tempfile.TemporaryDirectory() as folder:
+            event = os.path.join(folder, "event.json")
+            with open(event, "w", encoding="utf-8") as fh:
+                fh.write('{"inputs": {"pr": "7"}}')
+            environment = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_EVENT_PATH": event, "GITHUB_SERVER_URL": "u", "GITHUB_RUN_ID": "1"}
+            with mock.patch.dict(os.environ, environment), mock.patch.object(reading, "git"), \
+                    mock.patch.object(reading, "risks", return_value=[]), mock.patch.object(reading, "reading", return_value=("none", "")), \
+                    mock.patch.object(reading, "api", side_effect=api), \
+                    mock.patch.object(reading, "pages", return_value=[pull(7, labels)] + [pull(n, names) for n, names in others.items()]):
+                reading.main()
+        return states, left
+
+    def test_a_second_pull_request_cannot_lift_a_hold(self):
+        self.assertEqual(self.run_main({8: []}), (["success"], []))
+        self.assertEqual(self.run_main({8: ["inis-beklet"]}), (["failure"], []))
+        self.assertEqual(self.run_main({8: []}, ["inis-beklet"]), (["failure"], []))
+
+
 class Config(unittest.TestCase):
     def test_this_repository_names_its_sensitive_files(self):
         root = os.path.dirname(os.path.dirname(reading.HERE))
