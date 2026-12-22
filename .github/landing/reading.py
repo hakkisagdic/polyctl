@@ -119,7 +119,7 @@ def risks(config, pull, base, head, cwd=None):
                    *[":(literal)" + path for path in read], cwd=cwd)
         for line in changed_lines(diff):
             match = re.search(config["risky_content"], line.lower())
-            if match or "\0" in line:
+            if match or "\0" in line or "\ufffd" in line:
                 return found + ["content: " + (match.group(0) if match else "not plain text")]
     return found
 
@@ -129,6 +129,8 @@ def before_clean_merge(head, base, cwd=None):
     parents = git("rev-list", "--parents", "-n1", head, cwd=cwd).split()[1:]
     if len(parents) != 2:
         return ""
+    if not git("rev-list", "-n1", parents[0], "^" + base, cwd=cwd).strip():
+        return ""       # nothing of the branch's own is left: the default branch's history is not walked
     try:
         git("merge-base", "--is-ancestor", parents[1], base, cwd=cwd)
         tree = git("merge-tree", "--write-tree", parents[0], parents[1], cwd=cwd).split()[0]
@@ -160,7 +162,7 @@ def reading(head, base, statuses, authors, cwd=None, tags=read_tags, tag_only=No
     if tag_only is None:
         tag_only = os.environ.get("INIS_OKUMA") == "etiket"
     passed = None
-    for _ in range(20):
+    while head:
         found = tags(head, cwd)
         if "ret" in found:
             return "failed", "reading FAILED (tag, %s): a new commit is needed" % head[:8]
@@ -178,10 +180,6 @@ def reading(head, base, statuses, authors, cwd=None, tags=read_tags, tag_only=No
         if records and not passed and not tag_only:
             passed = "read: %s (writer %s), %s" % (records[0][0], records[0][1], head[:8])
         head = before_clean_merge(head, base, cwd)
-        if not head:
-            break
-    else:
-        return "none", "more than 20 merges of the default branch: read the last commit again"
     return ("passed", passed) if passed else ("none", "waits for a reader")
 
 
@@ -191,10 +189,12 @@ def decide(config, pull, base, statuses, cwd=None, **options):
         return "failure", "on hold: label " + config["hold_label"]
     head = pull["head"]["sha"]
     why = risks(config, pull, base, head, cwd)
+    result, words = reading(head, base, statuses, config["authors"], cwd, **options)
+    if result == "failed":      # also when nothing is risky: taking the risk label off must not erase a failed reading
+        return "failure", words
     if not why:
         return "success", "not risky, no reader needed"
-    result, words = reading(head, base, statuses, config["authors"], cwd, **options)
-    return {"passed": "success", "failed": "failure", "none": "pending"}[result], words + " | " + why[0]
+    return {"passed": "success", "none": "pending"}[result], words + " | " + why[0]
 
 
 def main():
@@ -220,6 +220,8 @@ def main():
         head = pull["head"]["sha"]
         git("fetch", "-q", "--no-tags", "origin", "refs/pull/%d/head" % number)
         state, words = decide(config, pull, base, lambda sha: pages("commits/%s/statuses" % sha))
+        if state == "success" and config["hold_label"] in [label["name"] for label in api("pulls/%d" % number)["labels"]]:
+            state, words = "failure", "on hold: label %s, set while this ran" % config["hold_label"]
         api("statuses/" + head, {
             "state": state, "context": CONTEXT, "description": words[:140],
             "target_url": "%s/%s/actions/runs/%s" % (os.environ["GITHUB_SERVER_URL"], REPOSITORY,

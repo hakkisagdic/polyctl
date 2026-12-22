@@ -69,6 +69,12 @@ class Decision(unittest.TestCase):
                 self.write("src/search.txt", "one\n%s\n\n\ntwo\n" % line)
                 self.assertEqual(self.state(), "pending")
         self.git("reset", "-q", "--hard", "main")
+        with open(os.path.join(self.root, "src/other.txt"), "wb") as fh:
+            fh.write("one \u015f\n".encode("iso-8859-9"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.assertEqual(self.state(), "pending")
+        self.git("reset", "-q", "--hard", "main")
         self.write("src/picture.png", "\0\0")
         self.assertEqual(self.state(), "success")
 
@@ -147,7 +153,7 @@ class Decision(unittest.TestCase):
         self.assertEqual(self.state({old: bad}), "failure")
         self.assertEqual(self.state({old: bad, new: good}), "failure")
 
-    def test_a_long_chain_of_merges_is_read_again(self):
+    def test_a_long_chain_of_merges_keeps_a_failure_and_takes_a_new_reading(self):
         old = self.write("src/pay.txt", "x\n")
         for number in range(21):
             self.git("switch", "-q", "main")
@@ -155,7 +161,20 @@ class Decision(unittest.TestCase):
             self.git("switch", "-q", "work")
             self.git("merge", "-q", "--no-edit", "main")
         new = self.git("rev-parse", "HEAD")
-        self.assertEqual(self.state({old: [status("okuma/agy", "failure")], new: [status("okuma/kiro", "success")]}), "pending")
+        self.assertEqual(self.state({old: [status("okuma/agy", "failure")], new: [status("okuma/kiro", "success")]}), "failure")
+        self.assertEqual(self.state({new: [status("okuma/kiro", "success")]}), "success")
+
+    def test_a_failure_stays_when_the_risk_label_goes(self):
+        self.write("src/search.txt", "one\n\n\n\nthree\n")
+        self.assertEqual(self.state([status("okuma/agy", "failure")]), "failure")
+
+    def test_the_default_branchs_own_history_is_not_walked(self):
+        old = self.git("rev-parse", "main")
+        self.git("switch", "-q", "-c", "side", "main")
+        self.write("src/search.txt", "one\n\n\n\nside\n")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "side")
+        self.assertEqual(self.state({old: [status("okuma/agy", "failure")]}), "pending")
 
     def test_an_app_cannot_pass_a_change_and_a_status_may_have_no_author(self):
         self.write("src/pay.txt", "x\n")
