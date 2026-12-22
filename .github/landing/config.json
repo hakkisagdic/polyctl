@@ -1,5 +1,5 @@
 {
-  "_": "Which changes need a reader other than their writer. Paths are matched in lower case. Add a pattern when unsure; README.md explains the rest.",
+  "_": "Which changes land unread. Only the paths listed here do (harmless_paths, unread_paths, test_paths); every other path needs a reader other than the writer. risky_paths and risky_content ask for a reader on a listed path too. When unsure, do not list a path; README.md explains the rest.",
   "default_branch": "main",
   "authors": [
     "hakkisagdic",
@@ -9,11 +9,14 @@
   "hold_label": "inis-beklet",
   "most_files": 150,
   "harmless_paths": [
-    "^docs/",
+    "^docs/(?!(.*/)?(AGENTS|CLAUDE|SKILL)\\.md$).*\\.(md|txt|png|jpe?g|webp|gif|pdf)$",
     "^(README(\\.tr)?|CHANGELOG|CONTRIBUTING|SECURITY)\\.md$",
     "^LICENSE$",
-    "^notes/",
-    "^evidence/"
+    "^(notes|evidence)/.*\\.md$"
+  ],
+  "unread_paths": [],
+  "test_paths": [
+    "^tests/test_[^/]*\\.py$"
   ],
   "risky_paths": {
     "security and gates": "secur|polic|authority|allowlist|gate|hook|guard|verdict|review|evidence|journal|conformance|compliance|procs|lock|trailer|hygiene|public_names|privacy|redact|safety|storage|lib\\.py$",
@@ -22,7 +25,7 @@
     "landing and release": "^\\.|^packaging/|^pyproject\\.toml$|^action\\.yml$|^scripts/|^tools/|^bin/|install|watchdog|^tests/(conftest|standin|scenarios)\\.py$",
     "agent instructions": "/skill(/|kit)|agents\\.md$|claude\\.md$"
   },
-  "risky_content": "password|passwd|passphrase|secret|credential|(access|refresh|session|api|auth|id|csrf|oauth)[_-]?token|api[_-]?key|private[_-]?key|bearer|authoriz|cookie|child_process|subprocess|os\\.system|shell\\s*[:=]\\s*true|\\beval\\(|\\bexec\\(|rejectunauthorized|verify\\s*=\\s*false|stripe|payment|0\\.0\\.0\\.0",
+  "risky_content": "password|passwd|passphrase|secret|credential|(access|refresh|session|api|auth|id|csrf|oauth)[_-]?token|api[_-]?key|private[_-]?key|bearer|authoriz|cookie|child_process|subprocess|os\\.system|shell\\s*[:=]\\s*true|\\beval\\(|\\bexec\\(|rejectunauthorized|verify\\s*=\\s*false|stripe|payment|0\\.0\\.0\\.0|\\bskip|xfail|\\.only\\(|\\.todo\\(|url\\(|@import|display\\s*:\\s*none",
   "examples": {
     "risky": [
       "src/polyctl/security.py",
@@ -41,14 +44,16 @@
       "scripts/gate.sh",
       ".githooks/pre-push",
       "tests/conftest.py",
-      ".github/workflows/release.yml"
+      ".github/workflows/release.yml",
+      "src/polyctl/tiers.py",
+      "src/polyctl/parts/cli_gain.py",
+      "src/polyctl/adapters/aider.json",
+      "src/polyctl/adapters/README.md"
     ],
     "harmless": [
       "docs/threat-model.md",
       "README.md",
-      "CHANGELOG.md",
-      "src/polyctl/tiers.py",
-      "src/polyctl/parts/cli_gain.py"
+      "CHANGELOG.md"
     ]
   }
 }

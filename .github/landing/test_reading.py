@@ -11,7 +11,7 @@ import reading  # noqa: E402
 
 REAL = reading.load_config()
 CONFIG = dict(REAL, risky_paths={"payment": "pay", "landing": "^\\.github/"}, risky_content="password|token",
-              harmless_paths=["^docs/"], authors=["owner"], most_files=5)
+              harmless_paths=["^docs/"], unread_paths=["^src/"], test_paths=["^test/"], authors=["owner"], most_files=5)
 
 
 def status(context, state, description="yazan=claude; kayit=FAB-1/123", login="owner"):
@@ -61,6 +61,23 @@ class Decision(unittest.TestCase):
                 self.git("reset", "-q", "--hard", "main")
                 self.write(path, text)
                 self.assertEqual(self.state(), "pending")
+
+    def test_a_path_on_no_list_and_a_line_taken_from_a_test_wait(self):
+        self.write("lib/unlisted.txt", "x\n")
+        self.assertEqual(self.state(), "pending")
+        self.git("switch", "-q", "main")
+        self.git("branch", "-qD", "work")
+        self.write("test/a.txt", "one\ntwo\n")
+        self.git("switch", "-q", "-c", "work")
+        self.write("test/a.txt", "one\ntwo\nthree\n")
+        self.assertEqual(self.state(), "success")
+        self.git("reset", "-q", "--hard", "main")
+        self.write("test/a.txt", "one\nthree\n")
+        self.assertEqual(self.state(), "pending")
+        self.git("reset", "-q", "--hard", "main")
+        self.git("rm", "-q", "test/a.txt")
+        self.git("commit", "-qm", "x")
+        self.assertEqual(self.state(), "pending")
 
     def test_a_line_that_looks_like_a_header_or_is_not_text(self):
         for line in ("++ password", "-- password", "x\x0cpassword", "x\0y"):

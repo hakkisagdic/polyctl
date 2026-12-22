@@ -24,8 +24,10 @@ an app: what a workflow's own token pushes or merges starts no other workflow.
 
 ## Which changes need a reader
 
-`config.json` lists the paths and the words. A change is also risky with the label `risk-var`, from an account that is
-not listed, or past 150 files. Documents are not risky. When unsure, add a pattern or the label.
+**Only the paths `config.json` lists land unread; every other path needs a reader.** Listed are documents and tests that
+only gain lines. A listed path needs a reader too when its name or a changed line names something sensitive, when a test
+loses a line or is skipped, with the label `risk-var`, from an account that is not listed, or past 150 files. A document's
+text is not searched. Add a path only when it is certain that nobody has to read it.
 
 The reader records the answer on the exact commit they read:
 

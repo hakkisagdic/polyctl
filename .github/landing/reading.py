@@ -68,14 +68,20 @@ def harmless(config, path):
     return any(re.search(pattern, path) for pattern in config["harmless_paths"])
 
 
+def is_test(config, path):
+    return any(re.search(pattern, path) for pattern in config["test_paths"])
+
+
 def path_risk(config, path):
-    """The kind of risk a path carries, or an empty string."""
+    """Why a path needs a reader, or an empty string. A path that no list names needs one."""
     if harmless(config, path):
         return ""
     for kind, pattern in config["risky_paths"].items():
         if re.search(pattern, path.lower()):
             return kind
-    return ""
+    if is_test(config, path) or any(re.search(pattern, path) for pattern in config["unread_paths"]):
+        return ""
+    return "not on the list of paths that land unread"
 
 
 def changed_paths(base, head, cwd=None):
@@ -96,6 +102,14 @@ def changed_lines(diff):
             yield line[1:]
 
 
+def losing_lines(base, head, paths, cwd=None):
+    """The paths with removed lines, or that Git cannot count (binary)."""
+    if not paths:
+        return []
+    counts = git("diff", "--numstat", "--no-renames", "-z", base + "..." + head, "--", *[":(literal)" + path for path in paths], cwd=cwd)
+    return [row.split("\t", 2)[2] for row in counts.split("\0") if row and row.split("\t")[1] != "0"]
+
+
 def risks(config, pull, base, head, cwd=None):
     """Why the change needs a reader; an empty list when it needs none."""
     found = []
@@ -113,7 +127,8 @@ def risks(config, pull, base, head, cwd=None):
         if kind:
             return found + ["%s: %s" % (kind, path)]
     read = [path for path in paths if not harmless(config, path) and not PICTURE.search(path)]
-    if read:
+    found += ["lines removed from a test: " + path for path in losing_lines(base, head, [p for p in read if is_test(config, p)], cwd)[:1]]
+    if read and not found:
         # -a: a file Git calls binary is searched too, so a .gitattributes line hides nothing.
         diff = git("diff", "-a", "--no-renames", "--no-ext-diff", "--no-textconv", "-U0", base + "..." + head, "--",
                    *[":(literal)" + path for path in read], cwd=cwd)

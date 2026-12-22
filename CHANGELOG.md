@@ -14,7 +14,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ### Contributing
 
-- A pull request has one required test check, `inis-test`, and one reading check, `inis-okuma`: a change that touches security, credentials, money or messages waits until someone other than its writer has read that exact commit, and the label `inis-beklet` holds a change back. `.github/landing/README.md` has the rules (FAB-5107).
+- A pull request has one required test check, `inis-test`, and one reading check, `inis-okuma`: a change waits until someone other than its writer has read that exact commit, unless it touches only documents or adds lines to tests, and the label `inis-beklet` holds a change back. `.github/landing/README.md` has the rules (FAB-5107).
 
 ### Fixes
 
