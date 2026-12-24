@@ -79,6 +79,10 @@ response, and blocking `polyctl commit-ok` until acknowledged.
 A project whose `language` is `tr` names it `-ACIL-` and marks it `## ACİL`; polyctl reads both in
 every project ([protocol.md](protocol.md#markers)).
 
+Where the project's mailbox is no folder inside the project, the message is written nowhere: the
+poller answers that it was not saved, so you send it again once that is put right, and goes on to the
+next message.
+
 The phone is answered in the project's language: the confirmation that a message was written, an
 answer recorded, a decision that is not there, the list of commands. What you type is read the same
 in either language - a command, `D-123 b`, `D-123 x <text>`.

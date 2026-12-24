@@ -881,6 +881,61 @@ def from_watchdog(name):
     return name.startswith("watchdog-to-") or "-watchdog-to-" in name
 
 
+from contextlib import ExitStack as _MailHolds, contextmanager as _mail_contextmanager
+
+MAILBOX_REFUSED = "the mailbox must be a folder inside the project"
+
+
+class MailboxRefused(OSError):
+    """The project's `mailbox` is no folder inside the project, so no mail is read or written there (FAB-1600)."""
+
+
+def mail_directory(root, cfg):
+    box = contained_mailbox(root, cfg.get("mailbox", "agent-mail"))
+    if box is None:
+        raise MailboxRefused(MAILBOX_REFUSED)
+    return box
+
+
+@_mail_contextmanager
+def held_mailbox(root, cfg, make=False):
+    """The mailbox folder, looked up as this is entered and held open until it is left (FAB-1600).
+
+    A caller that takes the mail lock enters this inside it, right before it uses the folder, and reaches each
+    message through storage's `_tree_*` helpers, which take what this yields. None where there is no such folder
+    yet and `make` is false. MailboxRefused where it is no folder inside the project.
+    """
+    from . import storage
+    top = os.path.realpath(root)
+    parts = os.path.relpath(mail_directory(root, cfg), top).split(os.sep)
+    with _MailHolds() as held:
+        try:
+            folder = held.enter_context(storage._tree_folder(top, parts, make))
+        except storage.InTheWay as exc:
+            raise MailboxRefused(f"{MAILBOX_REFUSED}: {exc}") from exc
+        yield folder
+
+
+def message_text(root, cfg, name):
+    """The text of one message in the mailbox. FileNotFoundError where it is not there; storage.InTheWay where what
+    has its name is no regular file (FAB-1600)."""
+    from .storage import _tree_bytes
+    with held_mailbox(root, cfg) as box:
+        data = None if box is None else _tree_bytes(box, name)
+    if data is None:
+        raise FileNotFoundError(f"no message {name} in the mailbox")
+    return _mail_text(data)
+
+
+def remove_message(root, cfg, name):
+    """Take one message's file out of the mailbox, under the lock its writer holds until it is whole (FAB-1600)."""
+    from .storage import _exclusive_lock, _tree_unlink
+    with _exclusive_lock(os.path.join(root, ".polyctl", "mail", "write.lock")), held_mailbox(root, cfg) as box:
+        if box is None:
+            raise FileNotFoundError(f"no message {name} in the mailbox")
+        _tree_unlink(box, name)
+
+
 def write_mail(root, cfg, name, body, meta=None):
     """Every mail polyctl itself writes goes through here: envelope first, prose after.
 
@@ -891,8 +946,6 @@ def write_mail(root, cfg, name, body, meta=None):
     emptied is still searchable, and "how long did that request stand" has an
     answer after the file is gone.
     """
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
-    os.makedirs(box, exist_ok=True)
     meta = dict(meta or {})
     meta.setdefault("polyctl", 1)
     meta.setdefault("at", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
@@ -914,23 +967,24 @@ def write_mail(root, cfg, name, body, meta=None):
             reserved.update(os.listdir(store))
         stem, extension = os.path.splitext(name)
         attempt = 1
-        while True:
-            if name in reserved:
-                attempt += 1
-                name = f"{stem}-{attempt}{extension}"
-                continue
-            try:
-                fh = open_new_text(os.path.join(box, name))
-                break
-            except FileExistsError:
-                attempt += 1
-                name = f"{stem}-{attempt}{extension}"
-        meta["id"] = name
-        if "id" not in keys:
-            keys.insert(1, "id")
-        head = "---\n" + "".join(f"{k}: {meta[k]}\n" for k in keys if meta[k] not in (None, "")) + "---\n"
-        with fh:
-            fh.write(head + body.lstrip("\n"))
+        with held_mailbox(root, cfg, make=True) as box:
+            while True:
+                if name in reserved:
+                    attempt += 1
+                    name = f"{stem}-{attempt}{extension}"
+                    continue
+                try:
+                    fh = open_new_text(os.path.join(root, cfg.get("mailbox", "agent-mail"), name), folder=box)
+                    break
+                except FileExistsError:
+                    attempt += 1
+                    name = f"{stem}-{attempt}{extension}"
+            meta["id"] = name
+            if "id" not in keys:
+                keys.insert(1, "id")
+            head = "---\n" + "".join(f"{k}: {meta[k]}\n" for k in keys if meta[k] not in (None, "")) + "---\n"
+            with fh:
+                fh.write(head + body.lstrip("\n"))
         summary = _mail_body_summary(body)
         mail_ledger_append(root, {"event": "written", "id": name, "kind": meta.get("kind"),
                                   "from": meta.get("from"), "to": meta.get("to"),
@@ -950,12 +1004,23 @@ def write_mail(root, cfg, name, body, meta=None):
     return name
 
 
+def _mail_text(data):
+    """A mail file's bytes as the text a file opened for reading gives: UTF-8, each line ending a newline."""
+    return data.decode(UTF8, "replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def mail_meta(path):
     """The envelope of a mail file, or {} for a file written without one."""
     try:
         head = open(path, errors="replace", encoding=UTF8).read(2000)
     except OSError:
         return {}
+    return mail_envelope(head)
+
+
+def mail_envelope(text):
+    """The envelope a mail's text opens with, or {} for one written without it."""
+    head = text[:2000]
     if not head.startswith("---\n"):
         return {}
     end = head.find("\n---", 4)
@@ -1231,40 +1296,33 @@ def ingest_mail(root, cfg):
     appends its ledger row inside the lock and calls this only after releasing it. The lock is not
     re-entrant.
     """
-    import stat
-    from .storage import _exclusive_lock, replace_file_durably
-    os.makedirs(os.path.join(root, ".polyctl", "mail"), exist_ok=True)
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
-    with _exclusive_lock(os.path.join(root, ".polyctl", "mail", "write.lock")):
+    from .storage import InTheWay, _exclusive_lock, _tree_bytes, replace_file_durably
+    with _exclusive_lock(os.path.join(root, ".polyctl", "mail", "write.lock")), held_mailbox(root, cfg) as box:
         known = {row.get("id") for row in mail_store_rows(root) if row.get("event") == "message"}
-        views = set(os.listdir(box)) if os.path.isdir(box) else set()
+        views = set() if box is None else set(os.listdir(box))
         store = os.path.join(root, ".polyctl", "mail", "store")
         stored = set(os.listdir(store)) if os.path.isdir(store) else set()
         taken = []
         for name in sorted(views | stored):
             if name == "README.md" or not name.endswith(".md") or name in known:
                 continue
-            in_views = name in views
-            if in_views:
-                try:
-                    st = os.lstat(os.path.join(box, name))
-                except OSError:
-                    in_views = False
-                else:
-                    if not stat.S_ISREG(st.st_mode):
-                        in_views = False
-            if not in_views and name not in stored:
-                continue
-            source = os.path.join(box, name) if in_views else _store_path(root, name)
-            with open(source, "rb") as fh:
-                data = fh.read()
+            try:
+                data = _tree_bytes(box, name) if name in views else None
+            except InTheWay:
+                data = None                            # a link, a folder or a pipe is no message
+            in_views = data is not None
+            if not in_views:
+                if name not in stored:
+                    continue
+                with open(_store_path(root, name), "rb") as fh:
+                    data = fh.read()
             if in_views and len(data) == 0:
                 continue                               # the body is not in the file yet; the next ingest takes it
             if not in_views and data.startswith(b"polyctl-mail-stub v1\n"):
                 continue
             if in_views:
                 replace_file_durably(_store_path(root, name), data)
-            meta = mail_meta(source)
+            meta = mail_envelope(_mail_text(data))
             _mail_store_append(root, {"event": "message", "id": name,
                                       "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
                                       "from": meta.get("from"), "to": meta.get("to"), "kind": meta.get("kind")})
@@ -1282,15 +1340,16 @@ def unhandled_messages(root):
 def handle_message(root, cfg, mid, by, outcome):
     """Record that a message was handled, by whom and how; its view file then goes, its record never (#80)."""
     import stat
-    if mid not in unhandled_messages(root):
-        return False
-    _mail_store_append(root, {"event": "handled", "id": mid, "by": by, "outcome": outcome})
-    view = os.path.join(root, cfg.get("mailbox", "agent-mail"), mid)
-    try:
-        if stat.S_ISREG(os.lstat(view).st_mode):
-            os.remove(view)
-    except FileNotFoundError:
-        pass
+    from .storage import _tree_stat, _tree_unlink
+    with held_mailbox(root, cfg) as box:
+        if mid not in unhandled_messages(root):
+            return False
+        _mail_store_append(root, {"event": "handled", "id": mid, "by": by, "outcome": outcome})
+        try:
+            if box is not None and stat.S_ISREG(_tree_stat(box, mid).st_mode):
+                _tree_unlink(box, mid)
+        except FileNotFoundError:
+            pass
     return True
 
 
@@ -1316,22 +1375,25 @@ def sync_mail_view(root, cfg):
     until someone records handling it, because the actor deciding what was handled
     must not also be able to erase the question.
     """
-    from .storage import replace_file_durably
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
+    import stat
+    from .storage import _tree_replace_bytes, _tree_stat, _tree_unlink
     queue = set(unhandled_messages(root))
     restored, dropped = [], []
-    for mid in sorted(queue):
-        view = os.path.join(box, mid)
-        if not os.path.exists(view):
-            body = message_body(root, mid)
+    with held_mailbox(root, cfg, make=bool(queue)) as box:
+        for mid in sorted(queue):
+            try:
+                missing = stat.S_ISLNK(_tree_stat(box, mid).st_mode)       # a link in its place is not the message
+            except FileNotFoundError:
+                missing = True
+            body = message_body(root, mid) if missing else None
             if body is not None:
-                replace_file_durably(view, body)
+                _tree_replace_bytes(box, mid, body)
                 restored.append(mid)
-    stored = {row.get("id") for row in mail_store_rows(root) if row.get("event") == "message"}
-    for name in (sorted(os.listdir(box)) if os.path.isdir(box) else []):
-        if name in stored and name not in queue:
-            os.remove(os.path.join(box, name))
-            dropped.append(name)
+        stored = {row.get("id") for row in mail_store_rows(root) if row.get("event") == "message"}
+        for name in ([] if box is None else sorted(os.listdir(box))):
+            if name in stored and name not in queue:
+                _tree_unlink(box, name)
+                dropped.append(name)
     return restored, dropped
 
 
@@ -1806,14 +1868,15 @@ def reconcile_mail_ledger(root, cfg):
 
     The architect and the implementer delete by hand; nothing hooks `rm`. So
     the watchdog closes the loop each cycle: an open id that is not on disk gets
-    a `consumed` row, timed now — a lower bound on when it was read.
+    a `consumed` row, timed now — a lower bound on when it was read. A mailbox that
+    is refused says nothing about its mail, so nothing is recorded then (FAB-1600).
     """
     if mail_store_mode(root) == "append-only":
         # Nothing is consumed by vanishing: take new mail in, and put the view back in line (#80).
         ingest_mail(root, cfg)
         sync_mail_view(root, cfg)
         return []
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
+    from .storage import _tree_stat
     rows = mail_log(root, 5000)
     open_ids = {}
     for r in rows:
@@ -1822,8 +1885,14 @@ def reconcile_mail_ledger(root, cfg):
         elif r.get("event") == "consumed":
             open_ids.pop(r["id"], None)
     closed = []
-    for mid, r in open_ids.items():
-        if not os.path.exists(os.path.join(box, mid)):
+    with held_mailbox(root, cfg) as box:
+        for mid, r in open_ids.items():
+            if box is not None:
+                try:
+                    _tree_stat(box, mid)
+                    continue                           # it still waits
+                except OSError:
+                    pass
             mail_ledger_append(root, {"event": "consumed", "id": mid, "kind": r.get("kind"),
                                       "from": r.get("from"), "to": r.get("to"),
                                       "stood_s": int(time.time()) - int(r.get("at") or time.time())})

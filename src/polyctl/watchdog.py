@@ -951,7 +951,11 @@ def escalate(root, cfg, adapter, age, args, st, told=None):
             print(f"DRY RUN: would report anomaly {a['kind']} to the architect")
             woke = True
             continue
-        name = A.write_report(root, cfg, a["kind"], a["facts"], key=a.get("key"))
+        try:
+            name = A.write_report(root, cfg, a["kind"], a["facts"], key=a.get("key"))
+            unwritten = None
+        except OSError as exc:
+            name, unwritten = None, exc
         # Say what actually happened. "reported to the architect" was untrue
         # whenever no architect was configured or startable, and a notification
         # that overstates its own effect is how a gap stays invisible.
@@ -959,8 +963,11 @@ def escalate(root, cfg, adapter, age, args, st, told=None):
         # wake's own predicates, not from whether an argv is configured.
         hold = hold or architect_hold_reason(root, cfg, metered, st, found)
         if hold["holdable"]:
-            notify(f"{project}: anomaly", f"{a['kind']} — {hold['reason']}", root,
-                   key=key, window=window, audience="architect")
+            # The architect reads the report itself: one that was not written leaves no notice that it was, so the
+            # next cycle writes it (FAB-1600).
+            if unwritten is None:
+                notify(f"{project}: anomaly", f"{a['kind']} — {hold['reason']}", root,
+                       key=key, window=window, audience="architect")
         elif decision:
             # Its own check rings it once it has waited `decisions.human_after_minutes`; before that, and
             # with no architect to act, it rings from here. A raise inside the window is not repeated.
@@ -975,7 +982,8 @@ def escalate(root, cfg, adapter, age, args, st, told=None):
                    f"{anomaly_waits(root, cfg, a)} — no architect will act on it: {hold['reason']}", root,
                    key=key, window=window, audience="human", what=anomaly_subject(a),
                    quiet_until=st.get("arch_quota_until") if hold["code"] == "quota-block" else None)
-        print(f"anomaly {a['kind']}: {'reported as ' + name if name else 'already reported'}")
+        print(f"anomaly {a['kind']}: " + (f"not reported: {unwritten}" if unwritten is not None else
+                                          f"reported as {name}" if name else "already reported"))
         woke = True
     if not args.dry_run and told is not None and standing:
         # An anomaly no architect will act on reaches a person as "needs you", and stands for the
@@ -3385,6 +3393,27 @@ def run_pr_watch(root, cfg, dry_run):
             pass
 
 
+def _reconcile_mail(root, cfg):
+    """Bring the mail ledger in line with the mailbox. A mailbox polyctl cannot use never ends the cycle: a person is
+    told once for what is wrong with it, and what comes after goes on (FAB-1600).
+
+    A lock held too long ends the cycle where `run` says so, as it does anywhere else in one (WATCHDOG-LOCK).
+    """
+    from .storage import LedgerLockTimeout
+    try:
+        A.reconcile_mail_ledger(root, cfg)
+    except LedgerLockTimeout:
+        raise
+    except OSError as exc:
+        print(f"the mailbox cannot be used: {exc}")
+        try:
+            notify(f"{A.project_key(root)}: the mailbox cannot be used",
+                   f"{exc}. No mail is read or written there until that is put right; the watchdog's other checks "
+                   "go on.", root, key="mailbox-unusable", window=6 * 3600, audience="human", what=str(exc))
+        except Exception as told:
+            print(f"the alarm for the mailbox could not be raised ({type(told).__name__})")
+
+
 def _cycle_impl(args, root):
     # The silence this cycle ends is read before its own heartbeat overwrites it.
     silence = A.heartbeat_age(root)
@@ -3458,7 +3487,7 @@ def _cycle_impl(args, root):
     st = load_state(root)
     if not args.dry_run:
         _adopt_started_steps(root)        # before anything counts writers or decides a wake
-        A.reconcile_mail_ledger(root, cfg)  # deleted mail becomes a consumed row
+        _reconcile_mail(root, cfg)        # deleted mail becomes a consumed row
         A.record_progress(root, cfg)      # history of what moved, for the spin check
         _close_deferred_done(root, st)
     project = A.project_key(root)

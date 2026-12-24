@@ -131,6 +131,12 @@ why. It rings the desktop and the phone once for the platform it names and climb
 table stays unread. A notice that would have waited for an architect goes to a person meanwhile,
 since none is woken, and its "needs you" says why ([windows.md](windows.md)).
 
+A mailbox the watchdog cannot use is one alarm, `mailbox-unusable`: `mailbox` names no folder inside the
+project, or the folder cannot be read. The cycle reads and writes no mail then and records none as
+consumed, tells a person what is wrong, and goes on with its other checks. It rings the desktop and the
+phone once for what it says and climbs the ladder while that stays so. A report the watchdog could not
+write meanwhile is logged as `not reported`, and the next cycle that can write it does.
+
 A hung turn the reaper could not stop is one alarm, `reap-survived`. The reaper stops an
 unattended turn silent past three idle windows; where a process of it still runs after the forced
 stop - on Windows, one taskkill was refused or could not find - the cycle starts no turn beside it

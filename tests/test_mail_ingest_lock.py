@@ -8,9 +8,12 @@ import hashlib
 import json
 import os
 import threading
+from pathlib import Path
+from types import SimpleNamespace
 
-from polyctl import lib as A
-from polyctl import mcp, storage
+import pytest
+
+from polyctl import cli, lib as A, mcp, storage
 
 
 NAME = "20260916-0900-fable-to-kiro-NOTE-a.md"
@@ -128,6 +131,93 @@ def test_ingest_mail_waits_until_the_write_lock_is_released(project, monkeypatch
     rows = _messages(root)
     assert [row["id"] for row in rows] == [NAME]
     assert rows[0]["digest"] == _digest(BODY)
+
+
+@pytest.mark.parametrize("operation", ["write", "ingest"])
+def test_mail_write_lock_expires_after_ten_seconds(project, monkeypatch, operation):
+    root, cfg = _append_only(project)
+    lock = os.path.join(root, ".polyctl", "mail", "write.lock")
+    ticks = iter((0.0, 9.99, 10.0))
+    waits = []
+
+    with storage._exclusive_lock(lock), monkeypatch.context() as clock:
+        clock.setattr(storage, "time", SimpleNamespace(monotonic=lambda: next(ticks), sleep=waits.append))
+        with pytest.raises(storage.LedgerLockTimeout) as timed_out:
+            if operation == "write":
+                A.write_mail(root, cfg, NAME, "EXAMPLE message")
+            else:
+                A.ingest_mail(root, cfg)
+
+    assert len(waits) == 1
+    assert timed_out.value.path == lock
+    assert timed_out.value.timeout == 10.0
+
+
+@pytest.mark.parametrize("action", ["read", "send", "ack"])
+def test_mail_command_refuses_a_mailbox_link_outside_the_project(project, tmp_path, monkeypatch, capsys, action):
+    outside = tmp_path / "EXAMPLE-outside"
+    outside.mkdir()
+    link = Path(project["root"], "EXAMPLE-mail-link")
+    link.symlink_to(outside, target_is_directory=True)
+    message = outside / NAME
+    message.write_bytes(b"EXAMPLE outside message\n")
+    cfg = dict(project, mailbox=link.name)
+    monkeypatch.setenv("POLYCTL_ROLE", "implementer")
+    args = SimpleNamespace(action=action, type=NAME if action == "ack" else "note",
+                           body="EXAMPLE outbound message", topic="EXAMPLE", mail_to="implementer")
+
+    assert cli.cmd_mail(cfg, args) == 1
+    captured = capsys.readouterr()
+    assert "mailbox must be a folder inside the project" in captured.out + captured.err
+    assert "EXAMPLE outside message" not in captured.out
+    assert list(outside.iterdir()) == [message]
+    assert message.read_bytes() == b"EXAMPLE outside message\n"
+
+
+@pytest.mark.parametrize("operation", ["write", "ingest", "handle", "sync"])
+def test_mail_store_operations_refuse_a_mailbox_link_outside_the_project(project, tmp_path, operation):
+    root, cfg = _append_only(project)
+    A.write_mail(root, cfg, NAME, "EXAMPLE saved message")
+    outside = tmp_path / "EXAMPLE-outside"
+    outside.mkdir()
+    link = Path(root, "EXAMPLE-mail-link")
+    link.symlink_to(outside, target_is_directory=True)
+    cfg = dict(cfg, mailbox=link.name)
+
+    with pytest.raises(OSError, match="mailbox must be a folder inside the project"):
+        if operation == "write":
+            A.write_mail(root, cfg, NAME, "EXAMPLE outbound message")
+        elif operation == "ingest":
+            A.ingest_mail(root, cfg)
+        elif operation == "handle":
+            A.handle_message(root, cfg, NAME, "implementer", "applied")
+        else:
+            A.sync_mail_view(root, cfg)
+
+    assert list(outside.iterdir()) == []
+    assert A.unhandled_messages(root) == [NAME]
+
+
+def test_mail_command_reads_sends_and_acknowledges_through_an_in_project_link(project, monkeypatch, capsys):
+    root, cfg = _append_only(project)
+    box = Path(root, "agent-mail")
+    link = Path(root, "EXAMPLE-mail-link")
+    link.symlink_to(box, target_is_directory=True)
+    cfg = dict(cfg, mailbox=link.name)
+    monkeypatch.setenv("POLYCTL_ROLE", "architect")
+    args = SimpleNamespace(action="send", type="note", body="EXAMPLE message",
+                           topic="EXAMPLE", mail_to="implementer")
+
+    assert cli.cmd_mail(cfg, args) in (None, 0)
+    name = capsys.readouterr().out.strip()
+    assert (box / name).is_file()
+
+    monkeypatch.setenv("POLYCTL_ROLE", "implementer")
+    assert cli.cmd_mail(cfg, SimpleNamespace(action="read")) in (None, 0)
+    assert "EXAMPLE message" in capsys.readouterr().out
+    assert cli.cmd_mail(cfg, SimpleNamespace(action="ack", type=name, body="applied")) in (None, 0)
+    assert not (box / name).exists()
+    assert A.unhandled_messages(root) == []
 
 
 def test_polyctl_ack_in_append_only_mode_records_the_handled_row(project):

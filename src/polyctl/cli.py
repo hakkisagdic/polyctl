@@ -25,7 +25,7 @@ from . import matrix as M
 from . import settings as S
 from . import specs
 from .procs import TableUnreadable
-from .storage import LedgerLockTimeout
+from .storage import InTheWay, LedgerLockTimeout
 from .verdicts import REVIEWER_VERDICTS
 UTF8 = "utf-8"    # every text file polyctl writes or reads; Windows would otherwise use cp1252
 

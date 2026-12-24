@@ -1242,38 +1242,37 @@ def write_report(root, cfg, kind, facts, key=None):
     second one is written. The architect deleting it is what re-arms the report,
     which is correct — a condition that recurs after it was judged is genuinely
     new.
+
+    None says such a report already waits. A report that cannot be written raises the
+    OSError that says why, so the caller does not take it for one that waits (FAB-1600).
     """
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
-    try:
-        os.makedirs(box, exist_ok=True)
-        # A stable key from the source the facts name (e.g. "the implementer wrote
-        # X.md"), falling back to the kind alone for anomalies with no single
-        # source. This is what makes the exists-guard actually guard.
-        src = "-" + re.sub(r"[^A-Za-z0-9]+", "-", key).strip("-") if key else ""
-        for f in [] if key else facts:
-            mrk = re.search(r"wrote\s+(\S+\.md)", f)
-            if mrk:
-                src = "-" + re.sub(r"[^A-Za-z0-9]+", "-", mrk.group(1)[:-3]).strip("-")
-                break
-        _, arch = mail_names(cfg)
-        name = f"watchdog-to-{arch}-ANOMALY-{kind}{src}.md"
-        # A handled delivery keeps its ID; the next gets a suffix. Match the anomaly's
-        # original name, not that delivery's ID, without conflating numbered keys (TRIAGE-2-MEDIUM).
-        identities = {f"watchdog-to-{other}-ANOMALY-{kind}{src}.md" for other in architect_mail_names(cfg)}
-        if any(mail_meta(os.path.join(box, pending)).get("anomaly", pending) in identities
-               for pending in os.listdir(box) if pending.endswith(".md")):
-            return None
-        text = (f"# ANOMALY — {kind}\n\n"
-                f"Watchdog observation at {time.strftime('%Y-%m-%d %H:%M:%S')}. "
-                f"Facts only; the watchdog draws no conclusion and took no action "
-                f"beyond standing down.\n\n"
-                + "".join(f"- {f}\n" for f in facts)
-                + "\n## Asked of the architect\n\n"
-                "Decide whether this needs intervention, and what. If it is normal, "
-                "delete this message; if not, act and record what you did.\n")
-        return write_mail(root, cfg, name, text, {"kind": "anomaly", "from": "watchdog", "to": arch, "anomaly": name})
-    except OSError:
+    box = mail_directory(root, cfg)
+    # A stable key from the source the facts name (e.g. "the implementer wrote
+    # X.md"), falling back to the kind alone for anomalies with no single
+    # source. This is what makes the exists-guard actually guard.
+    src = "-" + re.sub(r"[^A-Za-z0-9]+", "-", key).strip("-") if key else ""
+    for f in [] if key else facts:
+        mrk = re.search(r"wrote\s+(\S+\.md)", f)
+        if mrk:
+            src = "-" + re.sub(r"[^A-Za-z0-9]+", "-", mrk.group(1)[:-3]).strip("-")
+            break
+    _, arch = mail_names(cfg)
+    name = f"watchdog-to-{arch}-ANOMALY-{kind}{src}.md"
+    # A handled delivery keeps its ID; the next gets a suffix. Match the anomaly's
+    # original name, not that delivery's ID, without conflating numbered keys (TRIAGE-2-MEDIUM).
+    identities = {f"watchdog-to-{other}-ANOMALY-{kind}{src}.md" for other in architect_mail_names(cfg)}
+    if any(mail_meta(os.path.join(box, pending)).get("anomaly", pending) in identities
+           for pending in (os.listdir(box) if os.path.isdir(box) else []) if pending.endswith(".md")):
         return None
+    text = (f"# ANOMALY — {kind}\n\n"
+            f"Watchdog observation at {time.strftime('%Y-%m-%d %H:%M:%S')}. "
+            f"Facts only; the watchdog draws no conclusion and took no action "
+            f"beyond standing down.\n\n"
+            + "".join(f"- {f}\n" for f in facts)
+            + "\n## Asked of the architect\n\n"
+            "Decide whether this needs intervention, and what. If it is normal, "
+            "delete this message; if not, act and record what you did.\n")
+    return write_mail(root, cfg, name, text, {"kind": "anomaly", "from": "watchdog", "to": arch, "anomaly": name})
 
 
 def usage_api(adapter_id):
