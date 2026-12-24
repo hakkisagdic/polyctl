@@ -1548,8 +1548,11 @@ def _cmd_global_projects(args):
             print(f"{key[:23]:<24}{state:<10}{tier:<6}{managed:<9}{row['root']}")
         return 0
     if subcmd == "add":
+        wanted = getattr(args, "key", None)
+        if wanted == []:  # Python 3.9's argparse drops the value of `--key=--` and leaves an empty list
+            wanted = "--"
         try:
-            key, row, added = A.registry_add(args.path)
+            key, row, added = A.registry_add(args.path, key=wanted, at=getattr(args, "at", None))
         except A.RegistryEventError as exc:
             print(f"polyctl projects add: {exc}", file=sys.stderr)
             return 1

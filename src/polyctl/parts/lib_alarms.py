@@ -290,7 +290,8 @@ def project_registry():
 
 
 def _usable_key(name):
-    return (isinstance(name, str) and 0 < len(name) <= 200 and name not in (".", "..")
+    # `--` too: Python 3.9's argparse drops a bare `--`, even from `--key=--`, so its undo line could not run.
+    return (isinstance(name, str) and 0 < len(name) <= 200 and name not in (".", "..", "--")
             and not any(ch in name for ch in "/\\\0\n\r"))
 
 
@@ -770,30 +771,55 @@ def _validate_registry_field(field, value):
         raise ValueError(f"unknown registry field {field!r}")
 
 
+def _quote_positional(arg):
+    import shlex
+    quoted = shlex.quote(arg)
+    return f"-- {quoted}" if arg.startswith("-") else quoted
+
+
 def _registry_set_command(key, field, value):
     import shlex
     encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    return f"polyctl -g projects set {shlex.quote(key)} {shlex.quote(field)} {shlex.quote(encoded)}"
+    sep = "-- " if key.startswith("-") or (encoded.startswith("-") and not encoded[1:2].isdigit()) else ""
+    return f"polyctl -g projects set {sep}{shlex.quote(key)} {shlex.quote(field)} {shlex.quote(encoded)}"
 
 
 def _registry_unset_command(key, field):
     import shlex
-    return f"polyctl -g projects unset {shlex.quote(key)} {shlex.quote(field)}"
+    return f"polyctl -g projects unset {_quote_positional(key)} {shlex.quote(field)}"
+
+
+def _registry_forget_command(key):
+    return f"polyctl -g projects forget {_quote_positional(key)}"
 
 
 def _forget_undo_command(key, old_row):
     import shlex
-    parts = [f"polyctl -g projects add {shlex.quote(str(old_row['root']))}"]
+    root_str = str(old_row["root"])
+    at = old_row.get("at")
+    at_opt = f" --at {at}" if isinstance(at, int) and not isinstance(at, bool) else ""
+    if root_str.startswith("-"):
+        parts = [f"polyctl -g projects add {shlex.quote('--key=' + key)}{at_opt} -- {shlex.quote(root_str)}"]
+    else:
+        parts = [f"polyctl -g projects add {shlex.quote(root_str)} {shlex.quote('--key=' + key)}{at_opt}"]
     for field in REGISTRY_FIELDS:
         if field in old_row:
             parts.append(_registry_set_command(key, field, old_row[field]))
     return " && ".join(parts)
 
 
-def registry_add(path, by=None):
-    """Register `path` in projects.json under its lock, emitting `registry-set`; returns `(key, row, added)`."""
-    import shlex
+def registry_add(path, by=None, key=None, at=None):
+    """Register `path` in projects.json under its lock, emitting `registry-set`; returns `(key, row, added)`.
+
+    `key` and `at` bring a forgotten row back under what it was recorded as: a bare `add` picks the key
+    again and stamps the current time. A key another project holds, or a root registered under another
+    key, is refused before anything is written.
+    """
     from .storage import _exclusive_lock
+    if key is not None and not _usable_key(key):
+        raise ValueError(f"invalid project key {key!r}")
+    if at is not None and (isinstance(at, bool) or not isinstance(at, int)):
+        raise ValueError(f"invalid registration time {at!r}; expected integer seconds")
     expanded = os.path.expanduser(str(path))
     if not os.path.isdir(expanded):
         raise ValueError(f"not a directory: {path}")
@@ -807,14 +833,22 @@ def registry_add(path, by=None):
             None,
         )
         if existing is not None:
-            return existing[0], dict(existing[1]), False
-        added_key = _choose_registry_key(known, real)
-        added_row = {"root": real, "at": int(time.time())}
+            if key is None or existing[0] == key:
+                return existing[0], dict(existing[1]), False
+            raise ValueError(f"{real} is already registered as {existing[0]}, not {key}")
+        if key is not None:
+            holder = next((name for name in known if name.lower() == key.lower()), None)
+            if holder is not None:
+                raise ValueError(f"project key {holder} is already taken")
+            added_key = key
+        else:
+            added_key = _choose_registry_key(known, real)
+        added_row = {"root": real, "at": at if at is not None else int(time.time())}
         known[added_key] = added_row
         _write_registry_raw(registry, known)
         did_add = True
     if did_add:
-        _emit_registry_event_or_raise(added_key, None, added_row, f"polyctl -g projects forget {shlex.quote(added_key)}", by=by)
+        _emit_registry_event_or_raise(added_key, None, added_row, _registry_forget_command(added_key), by=by)
     return added_key, dict(added_row), True
 
 
@@ -885,7 +919,6 @@ ADOPT_MAX_DIRS = 20000
 
 def registry_adopt(tree_path, by=None):
     """Discover and register every `.polyctl-project` directory under `tree_path` without scanning `$HOME`."""
-    import shlex
     from .storage import _exclusive_lock
     expanded = os.path.expanduser(str(tree_path))
     if not os.path.isdir(expanded):
@@ -937,7 +970,7 @@ def registry_adopt(tree_path, by=None):
         if added:
             _write_registry_raw(registry, known)
     for key, new_row in added:
-        _emit_registry_event_or_raise(key, None, new_row, f"polyctl -g projects forget {shlex.quote(key)}", by=by)
+        _emit_registry_event_or_raise(key, None, new_row, _registry_forget_command(key), by=by)
     return added
 
 

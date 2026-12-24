@@ -619,6 +619,213 @@ def test_set_unset_and_event_exit_1_documented():
         assert "`1`" in line
 
 
+@pytest.mark.parametrize("order", ["suffixed-first", "base-first"])
+def test_forget_undo_restores_same_basename_rows_under_recorded_keys(tmp_path, pinned_home, monkeypatch, capsys, order):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+
+    a = _make_project(tmp_path / "a", "api")
+    b = _make_project(tmp_path / "b", "api")
+    assert cli.main(["-g", "projects", "add", str(a)]) == 0
+    assert cli.main(["-g", "projects", "add", str(b)]) == 0
+    capsys.readouterr()
+
+    keys = list(A.project_registry())
+    assert "api" in keys
+    suffixed = next(k for k in keys if k != "api")
+    assert suffixed.startswith("api-")
+
+    assert cli.main(["-g", "projects", "state", suffixed, "archived"]) == 0
+    assert cli.main(["-g", "projects", "set", suffixed, "seen", "1234"]) == 0
+    assert cli.main(["-g", "projects", "tier", "api", "3"]) == 0
+    assert cli.main(["-g", "projects", "manage", "api"]) == 0
+    assert cli.main(["-g", "projects", "set", "api", "mode", '"full"']) == 0
+    capsys.readouterr()
+
+    before = (pinned_home / ".polyctl" / "projects.json").read_bytes()
+
+    assert cli.main(["-g", "projects", "forget", suffixed]) == 0
+    suffixed_undo = _read_events_file(events_file)[-1]["undo"]
+    assert cli.main(["-g", "projects", "forget", "api"]) == 0
+    base_undo = _read_events_file(events_file)[-1]["undo"]
+    capsys.readouterr()
+    assert A.project_registry() == {}
+
+    chains = {"suffixed-first": [suffixed_undo, base_undo], "base-first": [base_undo, suffixed_undo]}[order]
+    for undo in chains:
+        for cmd in _split_undo_chain(undo):
+            assert cli.main(cmd[1:]) == 0
+    capsys.readouterr()
+
+    assert (pinned_home / ".polyctl" / "projects.json").read_bytes() == before
+
+
+def test_add_with_key_refuses_conflicts_and_writes_nothing(tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+
+    p = _make_project(tmp_path, "p")
+    q = _make_project(tmp_path, "q")
+    assert cli.main(["-g", "projects", "add", str(p)]) == 0
+    capsys.readouterr()
+
+    reg = pinned_home / ".polyctl" / "projects.json"
+    before = reg.read_bytes()
+    events_before = len(_read_events_file(events_file))
+
+    for argv in (
+        ["-g", "projects", "add", str(q), "--key", "p"],
+        ["-g", "projects", "add", str(q), "--key", "P"],
+        ["-g", "projects", "add", str(p), "--key", "other"],
+        ["-g", "projects", "add", str(q), "--key", "a/b"],
+    ):
+        assert cli.main(argv) == 2
+        captured = capsys.readouterr()
+        assert captured.err.startswith("polyctl projects add:")
+        assert reg.read_bytes() == before
+        assert len(_read_events_file(events_file)) == events_before
+
+    assert cli.main(["-g", "projects", "add", str(p), "--key", "p"]) == 0
+    out = capsys.readouterr().out
+    assert "already registered: p" in out
+    assert len(_read_events_file(events_file)) == events_before
+
+    assert cli.main(["-g", "projects", "add", str(q), "--key", "q2", "--at", "100"]) == 0
+    capsys.readouterr()
+    assert A.project_registry()["q2"] == {"root": os.path.realpath(str(q)), "at": 100}
+    assert _read_events_file(events_file)[-1]["undo"] == "polyctl -g projects forget q2"
+
+
+@pytest.mark.parametrize("key", ["-dash", "-h", "--x"])
+def test_forget_undo_without_at_and_with_dash_key(tmp_path, pinned_home, monkeypatch, capsys, key):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+
+    proj = _make_project(tmp_path, key)
+    real_root = os.path.realpath(str(proj))
+    reg = pinned_home / ".polyctl" / "projects.json"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text(
+        json.dumps(
+            {
+                key: {
+                    "root": real_root,
+                    "state": "archived",
+                    "tier": 2,
+                    "managed": True,
+                    "mode": "full",
+                }
+            },
+            indent=1,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+
+    old = A.registry_forget(key)
+    assert old["root"] == real_root
+    assert key not in A.project_registry()
+
+    undo = _read_events_file(events_file)[-1]["undo"]
+    commands = _split_undo_chain(undo)
+    assert len(commands) == 5
+    first = commands[0]
+    assert f"--key={key}" in first
+    assert not any(tok == "--at" or tok.startswith("--at=") for tok in first)
+    for cmd in commands[1:]:
+        assert cmd[:4] == ["polyctl", "-g", "projects", "set"]
+        assert cmd[4:6] == ["--", key]
+
+    assert cli.main(first[1:]) == 0
+    assert "usage:" not in capsys.readouterr().out
+    add_undo = _read_events_file(events_file)[-1]["undo"]
+
+    for cmd in commands[1:]:
+        assert cli.main(cmd[1:]) == 0
+        assert "usage:" not in capsys.readouterr().out
+
+    row = A.project_registry()[key]
+    assert row["root"] == real_root
+    assert isinstance(row["at"], int) and not isinstance(row["at"], bool)
+    assert row["state"] == "archived"
+    assert row["tier"] == 2
+    assert row["managed"] is True
+    assert row["mode"] == "full"
+
+    A.registry_set_field(key, "install", "managed")
+    unset_undo = _read_events_file(events_file)[-1]["undo"]
+    unset_cmd = shlex.split(unset_undo)
+    assert unset_cmd[4:6] == ["--", key]
+    assert cli.main(unset_cmd[1:]) == 0
+    assert "usage:" not in capsys.readouterr().out
+    assert "install" not in A.project_registry()[key]
+
+    A.registry_set_field(key, "state", "done")
+    set_undo = _read_events_file(events_file)[-1]["undo"]
+    set_cmd = shlex.split(set_undo)
+    assert set_cmd[4:6] == ["--", key]
+    assert cli.main(set_cmd[1:]) == 0
+    assert "usage:" not in capsys.readouterr().out
+    assert A.project_registry()[key]["state"] == "archived"
+
+    A.registry_unset_field(key, "mode")
+    restore_mode_undo = _read_events_file(events_file)[-1]["undo"]
+    restore_mode_cmd = shlex.split(restore_mode_undo)
+    assert restore_mode_cmd[4:6] == ["--", key]
+    assert cli.main(restore_mode_cmd[1:]) == 0
+    assert "usage:" not in capsys.readouterr().out
+    assert A.project_registry()[key]["mode"] == "full"
+
+    add_undo_cmd = shlex.split(add_undo)
+    assert add_undo_cmd[4:6] == ["--", key]
+    assert cli.main(add_undo_cmd[1:]) == 0
+    assert "usage:" not in capsys.readouterr().out
+    assert key not in A.project_registry()
+
+
+def test_adopt_undo_handles_dash_keys_and_keeps_normal_keys_unchanged(tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+
+    tree = tmp_path / "adopt-tree"
+    for name in ("-dash", "-h", "--x", "normal"):
+        _make_project(tree, name, marker=True)
+
+    added = A.registry_adopt(tree)
+    assert {k for k, _ in added} == {"-dash", "-h", "--x", "normal"}
+
+    events = _read_events_file(events_file)
+    by_key = {ev["key"]: ev for ev in events}
+    assert by_key["normal"]["undo"] == "polyctl -g projects forget normal"
+    for k in ("-dash", "-h", "--x"):
+        assert by_key[k]["undo"] == f"polyctl -g projects forget -- {k}"
+
+    for ev in events:
+        assert cli.main(shlex.split(ev["undo"])[1:]) == 0
+        assert "usage:" not in capsys.readouterr().out
+    assert A.project_registry() == {}
+
+
+def test_key_of_two_dashes_is_refused_and_its_directory_gets_a_suffix(tmp_path, pinned_home, capsys):
+    proj = _make_project(tmp_path, "--")
+    real = os.path.realpath(str(proj))
+
+    with pytest.raises(ValueError, match="invalid project key '--'"):
+        A.registry_add(str(proj), key="--")
+    assert cli.main(["-g", "projects", "add", str(proj), "--key=--"]) == 2
+    assert "invalid project key '--'" in capsys.readouterr().err
+    assert A.project_registry() == {}
+
+    key, _, added = A.registry_add(str(proj))
+    assert added is True
+    assert key == f"---{hashlib.sha256(real.encode('utf-8')).hexdigest()[:8]}"
+    assert A.project_registry()[key]["root"] == real
+
+    assert cli.main(["-g", "projects", "forget", "--", key]) == 0
+    assert "usage:" not in capsys.readouterr().out
+    assert A.project_registry() == {}
+
+
 def test_select_project_key_honors_and_filters_recorded_key(tmp_path):
     proj = _make_project(tmp_path, "api")
     real = os.path.realpath(str(proj))
