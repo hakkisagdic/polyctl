@@ -1214,15 +1214,20 @@ def _require_windows_tree():
         raise InTheWay("this platform", "cannot hold folders through no link; polyctl refuses this file operation")
 
 
-def open_new_text(path):
+def open_new_text(path, folder=None):
     """Create a UTF-8 file through no final link, or report that its name is taken (WINDOWS-TESTS-7).
+
+    With `folder`, what `_tree_folder` yields, the file is made in that folder held open, under the last name of
+    `path` (FAB-1600).
 
     Windows' CRT exclusive open follows a dangling link before creating its target. CREATE_NEW with
     OPEN_REPARSE_POINT instead refuses the occupied name, including a link planted during the open.
     Choose by the available APIs: tests can name a POSIX host Windows without giving it WinDLL.
     """
     nofollow = getattr(os, "O_NOFOLLOW", None)
-    if nofollow is not None:
+    if folder is not None:
+        opener = lambda name, flags: _tree_open(folder, os.path.basename(name), flags)
+    elif nofollow is not None:
         opener = lambda name, flags: os.open(name, flags | nofollow, 0o666)
     elif _windows_tree_available():
         opener = _open_tree_nt

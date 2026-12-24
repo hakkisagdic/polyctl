@@ -726,11 +726,11 @@ def cmd_mail(cfg, args):
     root = cfg["root"]
     if args.action in ("list", "read", "send", "ack", "sync"):
         try:
-            d = A.mail_directory(root, cfg)
-        except OSError as exc:
+            box = A.mail_directory(root, cfg)
+        except A.MailboxRefused as exc:
             print(f"mail {args.action} refused: {exc}", file=sys.stderr)
             return 1
-        cfg = dict(cfg, mailbox=os.path.relpath(d, os.path.realpath(root)))
+        cfg = dict(cfg, mailbox=os.path.relpath(box, os.path.realpath(root)))
     if args.action in ("list", "read"):
         raw_role = (os.environ.get("POLYCTL_ROLE") or "").strip().lower()
         if raw_role and raw_role not in A.ROLES and raw_role != "person":
@@ -758,7 +758,12 @@ def cmd_mail(cfg, args):
     # A message's name and body are its writer's, an agent's among them: shown escaped (LEADS-MCP).
     if args.action == "list":
         for f in visible:
-            meta = A.mail_meta(os.path.join(d, f))
+            try:
+                meta = A.mail_envelope(A.message_text(root, cfg, f))
+            except A.MailboxRefused:
+                raise
+            except OSError:
+                meta = {}                      # a stored message whose view is gone, or a name that is no file
             sender, recipient = meta.get("from"), meta.get("to")
             if not (sender and recipient):
                 matched = A.re.match(r"^\d{8}-\d{4}-(.+?)-to-(.+?)-[A-Za-z]+-", f)
@@ -770,8 +775,16 @@ def cmd_mail(cfg, args):
             else:
                 print(A.shown_text(f))
     elif args.action == "read":
+        unread = 0
         for f in visible:
-            print(f"===== {A.shown_text(f)} =====\n{_shown_lines(open(os.path.join(d, f), encoding=UTF8).read())}")
+            try:
+                text = A.message_text(root, cfg, f)
+            except InTheWay as exc:
+                print(f"not shown: {A.shown_text(str(exc))}", file=sys.stderr)
+                unread = 1
+                continue
+            print(f"===== {A.shown_text(f)} =====\n{_shown_lines(text)}")
+        return unread
     elif args.action == "send":
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
         topic = A.safe_slug((args.topic or "note").lower())
@@ -863,7 +876,7 @@ def cmd_mail(cfg, args):
                     # Handling is a record; the message stays in the store (#80).
                     A.handle_message(root, cfg, f, reader, args.body or "processed")
                 else:
-                    os.remove(os.path.join(d, f))
+                    A.remove_message(root, cfg, f)
                 A.mail_ledger_append(root, {"event": "consumed", "id": f, "by": reader,
                                             "outcome": args.body or "processed"})
             print(f"  {C['green']}acked{C['reset']} {A.shown_text(f)}")
