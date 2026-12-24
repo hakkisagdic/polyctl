@@ -1811,8 +1811,6 @@ def note(root, cfg, to, title, body, urgent=False):
     own source and built a runaway. The mailbox is the only thing an unattended
     architect should be able to write, and this is the only door to it.
     """
-    box = os.path.join(root, cfg.get("mailbox", "agent-mail"))
-    os.makedirs(box, exist_ok=True)
     slug = safe_slug(title.lower(), language.text(cfg, "mail.untitled-note"))
     impl, arch = mail_names(cfg)
     if to is not None:

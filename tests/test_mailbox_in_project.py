@@ -255,3 +255,113 @@ def test_mail_read_shows_each_message_that_is_a_file_and_names_one_that_is_not(p
     captured = capsys.readouterr()
     assert "EXAMPLE message" in captured.out and "elsewhere" not in captured.out
     assert f"not shown: {linked}" in captured.err
+
+
+# ---- the watchdog's cycle goes on, and a person is told once ---------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["append-only", "deletion"])
+def test_a_cycle_goes_on_past_a_mailbox_it_cannot_use(world, tmp_path, monkeypatch, mode):
+    root, cfg = _store(world.cfg, mode)
+    A.write_mail(root, cfg, NAME, "EXAMPLE message")
+    folder = _elsewhere(tmp_path)
+    _move_mailbox(root, folder)
+    later = []
+    monkeypatch.setattr(A, "record_progress", lambda *args: later.append("progress"))
+    monkeypatch.setattr(A, "ping", lambda *args, **kwargs: later.append("ping"))
+
+    trace = world.cycle(dry_run=False)
+
+    assert later == ["progress", "ping"]
+    assert any("working (" in line for line in trace), trace
+    told = [notice for notice in world.notices if REFUSED in notice[1]]
+    assert [(title, audience) for title, _, audience, _ in told] == [("proj: the mailbox cannot be used", "human")]
+    assert [row["event"] for row in A.mail_log(root)] == ["written"]      # nothing was read as consumed
+    _untouched(folder)
+
+
+def test_a_person_is_told_once_of_a_mailbox_that_cannot_be_used(world, tmp_path, monkeypatch):
+    root, _ = _store(world.cfg, "append-only")
+    _move_mailbox(root, _elsewhere(tmp_path))
+    rung = []
+    monkeypatch.setattr(W, "notify", REAL_NOTIFY)
+    monkeypatch.setattr(W, "desktop_notify", lambda title, msg, cfg=None: rung.append(title) or True)
+    monkeypatch.setattr(telegram, "send", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(email, "send", lambda *args, **kwargs: True)
+
+    for _ in range(3):
+        world.cycle(dry_run=False)
+
+    assert rung.count("proj: the mailbox cannot be used") == 1
+
+
+def test_a_mail_lock_held_too_long_still_ends_the_cycle_and_says_so(world, monkeypatch):
+    def held(root, cfg):
+        raise storage.LedgerLockTimeout("timed out locking write.lock", "write.lock", 10.0)
+
+    monkeypatch.setattr(A, "reconcile_mail_ledger", held)
+
+    trace = world.cycle(dry_run=False)
+
+    assert any("could not take write.lock in time" in line for line in trace), trace
+    assert world.notices == []
+
+
+# ---- a report that was not written is not called written -------------------------------------------------
+
+
+def test_a_report_that_could_not_be_written_is_said_so_and_written_once_it_can_be(world, tmp_path, monkeypatch):
+    root, _ = _store(world.cfg, "deletion")
+    folder = _elsewhere(tmp_path)
+    _move_mailbox(root, folder)
+    world.transcript_age(900)
+    monkeypatch.setattr(A, "anomalies", lambda *args, **kwargs: [{"kind": "stalled", "facts": ["EXAMPLE fact"]}])
+
+    trace = world.cycle(dry_run=False)
+
+    assert f"anomaly stalled: not reported: {REFUSED}" in trace
+    assert not any("already reported" in line for line in trace)
+    _untouched(folder)
+
+    _restore_mailbox(root)
+    trace = world.cycle(dry_run=False)
+
+    assert "anomaly stalled: reported as watchdog-to-fable-ANOMALY-stalled.md" in trace
+    assert Path(root, "agent-mail", "watchdog-to-fable-ANOMALY-stalled.md").is_file()
+
+
+def test_a_report_that_already_waits_is_still_said_to_be_reported(world, monkeypatch):
+    root, cfg = _store(world.cfg, "deletion")
+    world.transcript_age(900)
+    A.write_report(root, cfg, "stalled", ["EXAMPLE fact"])
+    monkeypatch.setattr(A, "anomalies", lambda *args, **kwargs: [{"kind": "stalled", "facts": ["EXAMPLE fact"]}])
+
+    assert "anomaly stalled: already reported" in world.cycle(dry_run=False)
+
+
+# ---- no folder is made for a mailbox that is refused ----------------------------------------------------
+
+
+@pytest.mark.parametrize("write", [
+    lambda root, cfg: A.note(root, cfg, None, "EXAMPLE title", "EXAMPLE body"),
+    lambda root, cfg: A.write_report(root, cfg, "stalled", ["EXAMPLE fact"]),
+], ids=["note", "report"])
+def test_a_refused_mailbox_is_not_made(project, tmp_path, write):
+    cfg = dict(project, mailbox="../EXAMPLE-new/mail")
+
+    with pytest.raises(OSError, match=REFUSED):
+        write(project["root"], cfg)
+
+    assert not (tmp_path / "EXAMPLE-new").exists()
+
+
+@pytest.mark.parametrize("write", [
+    lambda root, cfg: A.note(root, cfg, None, "EXAMPLE title", "EXAMPLE body"),
+    lambda root, cfg: A.write_report(root, cfg, "stalled", ["EXAMPLE fact"]),
+], ids=["note", "report"])
+def test_a_mailbox_inside_the_project_is_made_when_it_is_missing(project, write):
+    root, cfg = project["root"], dict(project, mailbox="EXAMPLE-new/mail")
+
+    name = write(root, cfg)
+
+    assert Path(root, "EXAMPLE-new", "mail", name).is_file()
