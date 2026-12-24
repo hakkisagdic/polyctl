@@ -18,6 +18,8 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ### Fixes
 
+- The mailbox has to be a folder inside the project for every command that lists, reads, writes or acknowledges mail; a link to another folder of the project still works. Where it is not, the command says so and changes nothing, the watchdog tells a person once (`mailbox-unusable`) and finishes its cycle, a report it could not write is no longer called already reported and is written by the next cycle that can, and the Telegram poller answers that the message was not saved and goes on to the next one ([alarms](docs/alarms.md), [telegram](docs/telegram.md)) (FAB-1600).
+- `polyctl init` checks the checkout it runs in, whatever `root` the saved config names, and leaves that value as it is (FAB-1600).
 - `conform_adapter` accepts an optional `wait` timeout in seconds (default 30) and reports a timed-out harness run as `the harness timed out after <N> s` instead of the raw exception object, so tests running under heavy load can pass a generous wait while real runs keep the 30 s cap and logs distinguish timeouts from harness errors (FAB-5511).
 
 ## [0.8.2] - 2026-12-11

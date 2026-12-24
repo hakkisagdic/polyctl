@@ -365,3 +365,54 @@ def test_a_mailbox_inside_the_project_is_made_when_it_is_missing(project, write)
     name = write(root, cfg)
 
     assert Path(root, "EXAMPLE-new", "mail", name).is_file()
+
+
+# ---- the poller answers the sender and goes on ----------------------------------------------------------
+
+
+@pytest.fixture
+def phone(monkeypatch, tmp_path):
+    """A bot with two messages waiting, which hands out only those past the offset it is asked for."""
+    updates = [{"update_id": number, "message": {"text": text, "chat": {"id": 42}, "from": {"username": "a"}}}
+               for number, text in ((7, "stop the deploy"), (8, "D-404 a"))]
+    said, offset = [], tmp_path / "telegram-offset"
+
+    def api(conf, method, **params):
+        if method != "getUpdates":
+            return {"ok": True}
+        return {"ok": True, "result": [update for update in updates if update["update_id"] >= (params["offset"] or 0)]}
+
+    monkeypatch.setattr(telegram, "config", lambda: {"token": "t", "chats": ["42"]})
+    monkeypatch.setattr(telegram, "api", api)
+    monkeypatch.setattr(telegram, "send", lambda text, root=None, keyboard=None: said.append(text) or 1)
+    monkeypatch.setattr(telegram, "_offset_path", lambda: str(offset))
+    return SimpleNamespace(said=said, offset=offset)
+
+
+@pytest.mark.parametrize("chosen", ["en", "tr"])
+def test_the_poller_answers_a_message_it_could_not_save_and_goes_on(project, tmp_path, phone, chosen):
+    root = project["root"]
+    stored = dict({key: value for key, value in project.items() if key != "root"}, language=chosen,
+                  mailbox="../EXAMPLE-new/mail")
+    Path(root, ".polyctl", "config.json").write_text(json.dumps(stored), encoding="utf-8")
+    cfg = A.load_config(root)
+
+    first = telegram.poll(root, cfg)
+
+    assert first["written"] == [] and first["refused"] == 1
+    assert phone.said == [language.text(cfg, "telegram.not-saved"),
+                          language.text(cfg, "telegram.no-such-decision", id="D-404")]
+    assert phone.offset.read_text(encoding="utf-8") == "9"
+    assert not (tmp_path / "EXAMPLE-new").exists()
+
+    assert telegram.poll(root, cfg)["refused"] == 0                       # the message is not met again
+    assert len(phone.said) == 2
+
+
+def test_the_poller_says_in_its_log_what_it_could_not_save(project, monkeypatch, capsys):
+    monkeypatch.setattr(telegram, "poll", lambda root, cfg: {"written": [], "ignored_unauthorised": 0, "refused": 2})
+    monkeypatch.setattr(telegram.sys, "argv", ["telegram", "-C", project["root"], "--once"])
+
+    assert telegram.main() == 0
+
+    assert f"2 message(s) not saved: {REFUSED}" in capsys.readouterr().out

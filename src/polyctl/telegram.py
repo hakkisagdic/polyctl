@@ -181,12 +181,11 @@ def poll(root, cfg_project, seconds=25):
         return {"error": r.get("error") or r.get("description") or "getUpdates failed"}
 
     box = cfg_project.get("mailbox", "agent-mail")
-    os.makedirs(os.path.join(root, box), exist_ok=True)
     # What a person is answered in, and what their message is written as, is the project's language as it
     # stands now: a poller runs for days, and a project can choose another meanwhile (LANGUAGE-OUTPUT).
     # What they type or tap is read the same in every language.
     project = A.load_config(root) if r.get("result") else cfg_project
-    written, ignored, last = [], 0, offset
+    written, ignored, refused, last = [], 0, 0, offset
     for u in r.get("result", []):
         last = max(last, u.get("update_id", 0) + 1)
 
@@ -257,16 +256,22 @@ def poll(root, cfg_project, seconds=25):
         who = (m.get("from") or {}).get("username") or chat
         # Through write_mail, as every mail polyctl writes - its envelope, the credential scan, the mail ledger - where
         # a person's message was written past all three (ROLE-TABLE-2).
-        name = A.write_mail(root, dict(project, mailbox=box), name,
-                     f"# {text.splitlines()[0][:120]}\n\n{language.marker(project, 'urgent')}\n\n{text}\n\n"
-                     f"_Telegram, {who}, {time.strftime('%Y-%m-%d %H:%M')}_\n",
-                     {"kind": language.marker(project, "urgent-kind"), "class": "urgent", "from": "human",
-                      "to": A.mail_names(project)[0]})
+        try:
+            name = A.write_mail(root, dict(project, mailbox=box), name,
+                         f"# {text.splitlines()[0][:120]}\n\n{language.marker(project, 'urgent')}\n\n{text}\n\n"
+                         f"_Telegram, {who}, {time.strftime('%Y-%m-%d %H:%M')}_\n",
+                         {"kind": language.marker(project, "urgent-kind"), "class": "urgent", "from": "human",
+                          "to": A.mail_names(project)[0]})
+        except A.MailboxRefused:
+            # The sender is told to send it again, and the poller goes on to the next message (FAB-1600).
+            refused += 1
+            send(language.text(project, "telegram.not-saved"), root)
+            continue
         written.append(name)
         send(language.text(project, "telegram.saved", name=name), root)
     if last != offset:
         open(_offset_path(), "w", encoding=UTF8).write(str(last))
-    return {"written": written, "ignored_unauthorised": ignored}
+    return {"written": written, "ignored_unauthorised": ignored, "refused": refused}
 
 
 def _command(root, cfg_project, text, chat):
@@ -316,6 +321,8 @@ def main():
             continue
         if r.get("written"):
             print(f"{len(r['written'])} message(s): {', '.join(r['written'])}", flush=True)
+        if r.get("refused"):
+            print(f"{r['refused']} message(s) not saved: {A.MAILBOX_REFUSED}", flush=True)
         if r.get("ignored_unauthorised"):
             print(f"{r['ignored_unauthorised']} ignored (chat not on the allowlist)",
                   flush=True)

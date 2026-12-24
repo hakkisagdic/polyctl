@@ -681,7 +681,8 @@ bu adrese gider; `polyctl alarms` merdiveni gösterir.
     },
     # what the poller answers on the phone: a button tapped in a chat off the allowlist, an answer recorded
     # ({option}: its key), a button of a decision that is gone, an answer typed to a decision there is not
-    # ({id}), a message written to the mailbox ({name}: its file), and a command it does not know
+    # ({id}), a message written to the mailbox ({name}: its file), one it could not write there, and a command
+    # it does not know
     "telegram.unauthorised": {"en": "unauthorised", "tr": "yetkisiz"},
     "telegram.recorded": {"en": "{option}) recorded", "tr": "{option}) kaydedildi"},
     "telegram.no-decision": {"en": "decision not found", "tr": "karar bulunamadı"},
@@ -692,6 +693,12 @@ bu adrese gider; `polyctl alarms` merdiveni gösterir.
               "it acknowledges it.",
         "tr": "✅ Kaydedildi: `{name}`\n\n"
               "Uygulayıcıya `polyctl lock`, `polyctl verify` ve `polyctl commit-ok` üzerinden ulaşacak; onaylamadan commit edemez.",
+    },
+    "telegram.not-saved": {
+        "en": "⚠️ Not saved: this project's mailbox is not a folder inside the project, so your message was not written.\n\n"
+              "`mailbox` in `.polyctl/config.json` names it. Once that is put right, send the message again.",
+        "tr": "⚠️ Kaydedilmedi: bu projenin posta kutusu proje içinde bir klasör değil, bu yüzden mesajın yazılmadı.\n\n"
+              "Adını `.polyctl/config.json` içindeki `mailbox` verir. Düzeltince mesajı yeniden gönder.",
     },
     "telegram.commands": {
         "en": "Commands: /status /board /credits /notices /fleet /decisions\n\n"
