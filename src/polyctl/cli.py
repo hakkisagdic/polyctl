@@ -858,6 +858,8 @@ def build_parser(root=None, prog=None):
     pr_ls.set_defaults(fn=cmd_projects)
     pr_add = pr_sub.add_parser("add", help="with -g: register a project directory")
     pr_add.add_argument("path", help="directory to register")
+    pr_add.add_argument("--key", help="register under exactly this key; refused when another project holds it (the undo of forget uses it)")
+    pr_add.add_argument("--at", type=int, help="registration time to record, in Unix seconds (the undo of forget uses it)")
     pr_add.set_defaults(fn=cmd_projects)
     pr_st = pr_sub.add_parser("state", help="with -g: set a project's state")
     pr_st.add_argument("key", help="registered project key")
