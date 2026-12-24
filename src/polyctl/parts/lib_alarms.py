@@ -290,7 +290,8 @@ def project_registry():
 
 
 def _usable_key(name):
-    return (isinstance(name, str) and 0 < len(name) <= 200 and name not in (".", "..")
+    # `--` too: Python 3.9's argparse drops a bare `--`, even from `--key=--`, so its undo line could not run.
+    return (isinstance(name, str) and 0 < len(name) <= 200 and name not in (".", "..", "--")
             and not any(ch in name for ch in "/\\\0\n\r"))
 
 

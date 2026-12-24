@@ -696,7 +696,7 @@ def test_add_with_key_refuses_conflicts_and_writes_nothing(tmp_path, pinned_home
     assert _read_events_file(events_file)[-1]["undo"] == "polyctl -g projects forget q2"
 
 
-@pytest.mark.parametrize("key", ["-dash", "-h", "--"])
+@pytest.mark.parametrize("key", ["-dash", "-h", "--x"])
 def test_forget_undo_without_at_and_with_dash_key(tmp_path, pinned_home, monkeypatch, capsys, key):
     events_file = tmp_path / "events.jsonl"
     monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
@@ -788,21 +788,41 @@ def test_adopt_undo_handles_dash_keys_and_keeps_normal_keys_unchanged(tmp_path, 
     monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
 
     tree = tmp_path / "adopt-tree"
-    for name in ("-dash", "-h", "--", "normal"):
+    for name in ("-dash", "-h", "--x", "normal"):
         _make_project(tree, name, marker=True)
 
     added = A.registry_adopt(tree)
-    assert {k for k, _ in added} == {"-dash", "-h", "--", "normal"}
+    assert {k for k, _ in added} == {"-dash", "-h", "--x", "normal"}
 
     events = _read_events_file(events_file)
     by_key = {ev["key"]: ev for ev in events}
     assert by_key["normal"]["undo"] == "polyctl -g projects forget normal"
-    for k in ("-dash", "-h", "--"):
+    for k in ("-dash", "-h", "--x"):
         assert by_key[k]["undo"] == f"polyctl -g projects forget -- {k}"
 
     for ev in events:
         assert cli.main(shlex.split(ev["undo"])[1:]) == 0
         assert "usage:" not in capsys.readouterr().out
+    assert A.project_registry() == {}
+
+
+def test_key_of_two_dashes_is_refused_and_its_directory_gets_a_suffix(tmp_path, pinned_home, capsys):
+    proj = _make_project(tmp_path, "--")
+    real = os.path.realpath(str(proj))
+
+    with pytest.raises(ValueError, match="invalid project key '--'"):
+        A.registry_add(str(proj), key="--")
+    assert cli.main(["-g", "projects", "add", str(proj), "--key=--"]) == 2
+    assert "invalid project key '--'" in capsys.readouterr().err
+    assert A.project_registry() == {}
+
+    key, _, added = A.registry_add(str(proj))
+    assert added is True
+    assert key == f"---{hashlib.sha256(real.encode('utf-8')).hexdigest()[:8]}"
+    assert A.project_registry()[key]["root"] == real
+
+    assert cli.main(["-g", "projects", "forget", "--", key]) == 0
+    assert "usage:" not in capsys.readouterr().out
     assert A.project_registry() == {}
 
 
