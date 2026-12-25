@@ -102,22 +102,36 @@ def to_junit(report):
     return ET.tostring(suite, encoding=UTF8, xml_declaration=True)
 
 
-def _write(path, data):
-    """Write a report whole or not at all, over nothing but a file: a link in a pull request's checkout leads
+def _stands(path):
+    """Whether a file is at `path`; OSError where a report has no business: a link in a pull request's checkout leads
     anywhere, and a device replaced is a device lost. A folder on the way that is a link is no better, inside the
-    directory the scan runs in; outside it the path is the caller's own."""
-    here, folder = os.getcwd(), os.path.dirname(os.path.abspath(path))
-    while folder.startswith(os.path.join(here, "")):
-        if os.path.islink(folder):
+    directory the scan runs in; outside it the path is the caller's own. Each folder is asked about as it is written:
+    `reports/..` is not this directory where `reports` is a link, and was taken for it (FAB-1159)."""
+    here = os.getcwd()
+    words = os.path.join(here, path).replace(os.altsep or os.sep, os.sep).split(os.sep)
+    for end in range(1, len(words)):
+        folder = os.sep.join(words[:end])
+        if os.path.abspath(folder or os.sep).startswith(os.path.join(here, "")) and os.path.islink(folder):
             raise OSError(f"{folder} is a link")
-        folder = os.path.dirname(folder)
     try:
         standing = os.lstat(path).st_mode
-    except FileNotFoundError:
-        standing = None
-    if standing is not None and not stat.S_ISREG(standing):
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    if not stat.S_ISREG(standing):
         raise OSError(f"{path} is there and is not a regular file")
+    return True
+
+
+def _write(path, data):
+    """Write a report whole or not at all, over nothing but a file."""
+    _stands(path)
     replace_file_durably(path, data)
+
+
+def drop_old(path):
+    """Delete the report an earlier scan left at `path`: beside a scan that wrote none it reads as that scan's own."""
+    if _stands(path):
+        os.remove(path)
 
 
 def write_sarif(report, path):

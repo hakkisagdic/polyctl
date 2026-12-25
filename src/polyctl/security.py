@@ -325,18 +325,27 @@ def summarize_findings(findings, target="staged", scanned_files=None, skipped_fi
 
 def _write_reports(report, args):
     """Write the report files asked for and return `name=reason` for each that could not be; a scan that failed
-    writes none, since a file with no findings in it reads as a clean one (FAB-1159)."""
+    writes none, since a file with no findings in it reads as a clean one, and deletes the one an earlier scan left
+    there, which would read as this scan's (FAB-1159)."""
     asked = {name: getattr(args, name, None) for name in ("sarif", "junit")}
-    if report["verdict"] == "ERROR" or not any(path is not None for path in asked.values()):
+    if not any(path is not None for path in asked.values()):
         return []
     from . import sarif         # here, since sarif reads this module's rules
     failed = []
     for name, write in (("sarif", sarif.write_sarif), ("junit", sarif.write_junit)):
+        if asked[name] is None:
+            continue
         try:
-            if asked[name] is not None:
+            if report["verdict"] != "ERROR":
                 write(report, asked[name])
+                continue
         except OSError as exc:
             failed.append(f"{name}={' '.join(str(exc).split())}")
+        try:
+            sarif.drop_old(asked[name])
+        except OSError as exc:
+            if report["verdict"] == "ERROR":
+                failed.append(f"{name}=an earlier report may still be there: {' '.join(str(exc).split())}")
     return failed
 
 

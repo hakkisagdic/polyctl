@@ -106,7 +106,8 @@ as SARIF 2.1.0, the format GitHub code scanning reads, or as JUnit XML, which mo
 whole checkout, not only the pull request's change, before the review writes its own record there. A finding, or a
 scan that failed, fails the job once the review is done, whatever `fail-on` says; the review and its outputs
 are what they are without the scan. The files are written before the job fails, so what uploads them runs after a
-failure too, wherever there is a file: a scan that failed itself writes none.
+failure too, wherever there is a file: a scan that failed itself writes none, and deletes the file an earlier scan left
+at that path. A path that leads through a link inside the directory the scan runs in is refused, `link/../name` too.
 
 ```yaml
     permissions:
