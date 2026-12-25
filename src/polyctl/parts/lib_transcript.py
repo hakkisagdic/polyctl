@@ -667,9 +667,83 @@ def session_state(cfg, role):
     if not _resumes_session(role, block):
         return None
     if isinstance(block.get("_session"), dict):
-        return dict(block["_session"], session=_concrete_session(block.get("session")))
+        refused = block["_session"].get("how") == "refused"
+        return dict(block["_session"], session=None if refused else _concrete_session(block.get("session")))
     found = resolve_session(cfg.get("root") or "", cfg, role)
     return {key: found[key] for key in ("session", "how", "why", "trusted", "count")}
+
+
+# The sessions the implementer held, one line each time it changed (FAB-851). The configuration and
+# `.polyctl/sessions.json` say which one it holds now, and nothing said which it held before: a slice whose
+# implementer went on in a new session, or on another harness, spent past its budget with only the newest
+# transcript read. The line is written before a slice starts and by each watchdog cycle, in ~/.polyctl beside the
+# project's other files of this machine, as a session is this machine's.
+HELD_SESSIONS_KB = 256
+
+
+def held_session(cfg):
+    """The session the implementer holds as the loaded config says, and where its store keeps it; with no session,
+    `how` that is: "none" when there is none yet."""
+    block = cfg.get("implementer") if isinstance(cfg.get("implementer"), dict) else {}
+    state = session_state(cfg, "implementer") if block else None
+    held = {"adapter": block_adapter(block) if block else None, "session": (state or {}).get("session"),
+            "cwd": block.get("cwd") or cfg.get("root"), "workspace_hash": block.get("workspace_hash")}
+    if not held["session"]:
+        # One with a store polyctl reads and no session in it yet has spent nothing; any other cannot be told.
+        kind = _declared_store(held["adapter"]).get("kind")
+        none_yet = not block or (state or {}).get("how") == "unresolved" and kind in ("workspace-meta", "escaped-cwd")
+        held["how"] = "none" if none_yet else (state or {}).get("how") or "unresolved"
+    return held
+
+
+def held_sessions(root):
+    """Each session the implementer held, oldest first, each since its `at`; raises when the record cannot be read."""
+    try:
+        with open(project_file(root, "held-sessions"), encoding=UTF8) as fh:
+            lines = fh.read().split("\n")
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in filter(str.strip, lines):
+        row = json.loads(line)
+        if not isinstance(row, dict) or isinstance(row.get("at"), bool) or not isinstance(row.get("at"), (int, float)):
+            raise ValueError("a line of the record of the implementer's sessions says nothing of one")
+        out.append(row)
+    return out
+
+
+def note_held_session(root, cfg):
+    """Record the session the implementer holds, when it is not the last one recorded; True when it wrote a line.
+
+    A record cut short is begun again, since nothing in it can be told: a slice that started before the new
+    line has no session on record for its start, and its spend is judged as that (`_run_usage` in watchdog.py).
+    """
+    from .storage import _exclusive_lock
+    if not os.path.isdir(os.path.join(root, ".polyctl")):
+        return False
+    held, path = held_session(cfg), project_file(root, "held-sessions")
+
+    def last():
+        rows = held_sessions(root)
+        return {key: value for key, value in rows[-1].items() if key != "at"} if rows else None
+
+    try:
+        if last() == held:
+            return False
+    except ValueError:
+        pass                                            # read again under the lock: a line may be half written
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with _exclusive_lock(project_file(root, "held-sessions-lock"), timeout=10):
+        mode = "a"
+        try:
+            if last() == held:
+                return False
+        except ValueError:
+            mode = "w"
+        with open(path, mode, encoding=UTF8) as fh:
+            fh.write(json.dumps(dict(held, at=int(time.time())), sort_keys=True) + "\n")
+        bound_store(path, HELD_SESSIONS_KB)
+    return True
 
 
 def session_to_resume(cfg, role):
@@ -2758,6 +2832,15 @@ class BoardEdit:
         data = self._bytes()
         if not self.moves and (not self.changed or data == self.data):
             return False
+        if any(move["after"] == "running" for move in self.moves):
+            # Before the move, so the session a run starts in is on record at its start: the spend of the run is
+            # read from it even once the implementer goes on in another (FAB-851). A record that cannot be written
+            # stops no slice; a spend budget then says that it has none.
+            try:
+                note_held_session(self.root, load_config(self.root, record=False))
+            except Exception as exc:
+                print(f"polyctl: the implementer's session was not recorded: {type(exc).__name__}: {exc}",
+                      file=sys.stderr)
         with contextlib.ExitStack() as held:
             if not self.holding:
                 held.enter_context(board_lock(self.root))

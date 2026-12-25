@@ -234,7 +234,8 @@ keeps the run it already had). Every reading a configured budget cannot make par
 the missing reading in `needs: budget (…)`: no recorded start for the running slice (`no recorded start`, including
 a row moved or returned to `running` by hand after blocking), an unreadable slice ledger (`the slice
 ledger could not be read`), a transcript store that fails to read (`the transcript could not be read`),
-spend that overlapping running slices make unattributable (`spend cannot be attributed across …`), or
+spend that overlapping running slices make unattributable (`spend cannot be attributed across …`), an
+earlier session of the run that cannot be read or told, or that spent in another unit, or
 usage the adapter does not report for a spend cap (`adapter … declares no transcript usage telemetry`).
 It never reads a missing reading as zero or as within budget. The park writes
 `needs: budget (31m of 30m)` or `needs: budget (spent 7.5 credit of 5)` - or the missing reading -
@@ -246,6 +247,15 @@ start onwards and charging in full a whole-turn usage summary whose turn opened 
 closed after it (over-counting one turn is the safe side of a cap; under-counting lets a slice start
 inside a turn and spend without limit), and attributes each turn's spend to the slice running then.
 Until a spend budget is set, and when no budget is set, no transcript is read.*
+
+*In polyctl since FAB-851: the spend of a run is read from every session the implementer held in it, a new
+session or another harness included; only the current one's transcript was read, so a slice that went on
+in a second session could spend past its budget unseen.* `~/.polyctl/held-sessions-<project>.jsonl` keeps
+the session the implementer holds each time it changed, written before a slice moves to `running` and by each
+watchdog cycle. An earlier session whose transcript is gone, one polyctl could not tell from another role's,
+or one that spent in another unit than the current one parks the slice with that reading. So does a run with
+no session on record for its start - one an older polyctl started - when the first session known began after
+the run did. A session that came and went between two cycles is on no record and is not counted.
 
 ## The architect at its usage limit
 

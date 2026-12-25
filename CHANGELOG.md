@@ -41,6 +41,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ### Fixes
 
+- A slice's spend (`slice_budget_spend`) is read from every session the implementer held in the run. Only the current session's transcript was read, so a slice that went on in a new session, or on another harness, could spend past its budget unseen. `~/.polyctl/held-sessions-<project>.jsonl` records each change of session; an earlier session that cannot be read, or that spent in another unit, parks the slice and says so. A slice an older polyctl started is parked too when the first session on record began after it ([watchdog](docs/watchdog.md#a-slice-past-its-budget)) (FAB-851).
 - Where `polyctl init` refuses a reviewer that runs the implementer's own model, as with `--implementer codex --review-tier same-family`, the way on it prints names `--reviewer-model <another model>`; it named the command it had just refused (FAB-5241).
 - A bot token broken when `~/.polyctl/telegram.json` was edited by hand no longer reaches the poller's log or a notice inside an error text: it is not sent, and the error names the file and `polyctl telegram setup` ([telegram](docs/telegram.md)) (FAB-791).
 - `polyctl mcp serve` writes nothing but the protocol to standard output: calling `polyctl_watchdog` put the lines of its dry cycle between the replies, which a client reads as broken messages. They go to standard error (FAB-792).

@@ -436,6 +436,9 @@ PROJECT_FILES = {
     # (REVIEWER-CLOSED).
     "closed-reviewers": "closed-reviewers-{key}.json",
     "closed-reviewers-lock": "closed-reviewers-{key}.lock",
+    # Each session the implementer held, as it changed: a slice's spend is read from all of its run's (FAB-851).
+    "held-sessions": "held-sessions-{key}.jsonl",
+    "held-sessions-lock": "held-sessions-{key}.lock",
 }
 
 
