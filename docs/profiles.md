@@ -94,6 +94,10 @@ written in place of `auto` is pinned and always wins.
    `polyctl init` adds to `.gitignore`, so later cycles keep it while its transcript exists;
    what is recorded there is this machine's, never the repository's. A newer session in a
    shared store does not replace it: pin the new one.
+6. **What a pin may be.** On a harness whose sessions polyctl reads from files, a session is pinned by its
+   id, one name. An absolute path, a separator or `..` in it - or in `workspace_hash` - is **refused**:
+   nothing is read or resumed by it, and `polyctl doctor`, `polyctl tail` and `polyctl status --json` say why.
+   Until FAB-851 it was joined to the store's directory and could name another project's transcript.
 
 `polyctl doctor` prints each role's session and how it was found (`pinned`, `recorded`,
 `discovered`), or why there is none (`ambiguous`, `unresolved`), and `polyctl doctor --check`

@@ -1900,8 +1900,8 @@ def _session_lines(cfg):
             tone = C["green"] if state["trusted"] else C["yellow"]
             head = f"{role:<16}{adapter} / {state['session'][:36]}  {tone}{state['how']}{C['reset']}"
         else:
-            tone = C["red"] if state["how"] == "ambiguous" else C["yellow"]
-            head = f"{role:<16}{adapter} / auto  {tone}{state['how']}{C['reset']}"
+            tone = C["red"] if state["how"] in ("ambiguous", "refused") else C["yellow"]
+            head = f"{role:<16}{adapter} / {'?' if state['how'] == 'refused' else 'auto'}  {tone}{state['how']}{C['reset']}"
         lines.append(head + (f"  {C['dim']}{state['why']}{C['reset']}" if state.get("why") else ""))
     return lines
 

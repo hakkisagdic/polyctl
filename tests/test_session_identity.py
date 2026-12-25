@@ -365,3 +365,59 @@ def test_fleet_and_projects_list_the_workspaces_a_claude_code_store_keeps(projec
     assert [(row["name"], row["state"]) for row in fleet] == [("proj", "idle")]
     out = _plain(capsys.readouterr().out)
     assert "claude-code" in out and root in out
+
+
+# ── a pin is one name in the store, never a path out of it (FAB-851) ──
+
+def _role_blocks(role, block):
+    own = {"implementer": {"adapter": "claude-code", "session": "s-mine", "name": "claude"}, "architect": None}
+    return dict(own, **{role: dict(ARCHITECT if role == "architect" else {}, **block)})
+
+
+def test_a_session_pinned_as_a_path_is_refused_with_its_reason_and_nothing_outside_the_store_is_read(
+        project, tmp_path, capsys):
+    root = project["root"]
+    other = str(tmp_path / "another-project")
+    theirs = _claude_session(other, "s-theirs", 60, words="a word of the other project")
+    absolute = os.path.splitext(theirs)[0]
+    folder = os.path.basename(os.path.dirname(theirs))
+    for role in A.SESSION_ROLES:
+        for pin in (absolute, f"../{folder}/s-theirs", "..\\elsewhere\\s-theirs", "C:s-theirs", "..", "a/b"):
+            _config(root, project, **_role_blocks(role, {"adapter": "claude-code", "session": pin, "name": "x"}))
+            cfg = A.load_config(root)
+            state = A.session_state(cfg, role)
+            assert A.role_session_paths(cfg, role) == (None, None), pin
+            assert (state["session"], state["how"], state["trusted"]) == (None, "refused", False), pin
+            assert A.session_to_resume(cfg, role) == (None, state["why"]) and "not one name" in state["why"]
+            assert "refused" in dict(cli.doctor_problems(cfg))[f"{role}-session"]
+            line = _plain(next(line for line in cli._session_lines(cfg) if line.startswith(role)))
+            assert "/ ?  refused" in line and "write `session: auto`" in line
+    _config(root, project, **_role_blocks("implementer", {"adapter": "claude-code", "session": absolute, "name": "x"}))
+    assert cli.cmd_tail(A.load_config(root), SimpleNamespace(n=4)) == 1
+    said = capsys.readouterr()
+    assert "a word of the other project" not in said.out and "not one name" in said.err
+
+
+def test_a_workspace_directory_pinned_as_a_path_is_refused(project, tmp_path):
+    root = project["root"]
+    outside = _written(str(tmp_path / "outside" / "s-9" / "messages.jsonl"),
+                       [{"timestamp": _stamp(5), "payload": {"type": "turn_end"}}], 5)
+    folder = os.path.dirname(os.path.dirname(outside))
+    _config(root, project, implementer={"adapter": "kiro", "session": "s-9", "workspace_hash": folder, "name": "kiro"})
+    cfg = A.load_config(root)
+    assert A.session_paths(cfg) == (None, None)
+    assert "`workspace_hash`" in A.session_state(cfg, "implementer")["why"]
+
+    mine = _kiro_session(root, "s-9", 5)
+    _config(root, project, implementer={"adapter": "kiro", "session": "s-9", "name": "kiro",
+                                        "workspace_hash": kiro_workspace_dir(root)})
+    cfg = A.load_config(root)
+    assert A.session_paths(cfg)[0] == mine and A.session_state(cfg, "implementer")["how"] == "pinned"
+
+
+def test_a_harness_that_resumes_by_a_path_keeps_its_pin(project):
+    # Reasonix takes an id, a path or a title, and polyctl reads no store of its sessions.
+    root = project["root"]
+    _config(root, project, implementer={"adapter": "reasonix", "session": "runs/today.json", "name": "r"})
+    cfg = A.load_config(root)
+    assert A.session_to_resume(cfg, "implementer") == ("runs/today.json", None)

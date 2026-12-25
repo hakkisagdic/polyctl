@@ -981,6 +981,10 @@ def doctor_problems(cfg):
         for role, key, feature in (("implementer", "implementer-session", "nudge"),
                                    ("architect", "architect-session", "architect_wake")):
             state = A.session_state(cfg, role)
+            if state is not None and state["how"] == "refused":
+                # A path where an id belongs is a wrong configuration, whether or not anything would resume it (FAB-851).
+                out.append((key, f"the {role}'s session is refused: {state['why']}"))
+                continue
             if state is None or state["how"] == "pinned" or not _features.enabled(cfg, feature) \
                     or (role == "architect" and not any("{session}" in str(part)
                                                         for part in (cfg.get(role) or {}).get("argv") or [])):
