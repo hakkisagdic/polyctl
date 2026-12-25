@@ -7,8 +7,8 @@ Existing blocks are never overwritten — a project's cast is its own decision.
 
 | profile | implementer | reviewer | architect |
 |---|---|---|---|
-| `agy-codex` *(default)* | `agy` (`antigravity`, verified: `full`; Gemini 4 Argon, `gemini-4-argon-high` by default; effort optional) | Codex (`codex`, verified: `partial`; `gpt-6.3-astra`, read-only sandbox) | a resumable Claude Code (`claude-code`, verified: `full`) session, woken into absence |
-| `codex-agy` | Codex (`codex`, verified: `partial`; `gpt-6.3-astra` by default; effort optional) | `agy`'s read-only reviewer agent (`antigravity`, verified: `full`; Gemini 4 Argon, `gemini-4-argon-high`, `.agents/agents/{agent}.md` with read-only tools) | a resumable Claude Code (`claude-code`, verified: `full`) session, woken into absence |
+| `agy-codex` *(default)* | `agy` (`antigravity`, verified: `full`; Gemini 4 Neon, `gemini-4-neon-high` by default; effort optional) | Codex (`codex`, verified: `partial`; `gpt-6.3-astra`, read-only sandbox) | a resumable Claude Code (`claude-code`, verified: `full`) session, woken into absence |
+| `codex-agy` | Codex (`codex`, verified: `partial`; `gpt-6.3-astra` by default; effort optional) | `agy`'s read-only reviewer agent (`antigravity`, verified: `full`; Gemini 4 Neon, `gemini-4-neon-high`, `.agents/agents/{agent}.md` with read-only tools) | a resumable Claude Code (`claude-code`, verified: `full`) session, woken into absence |
 | `claude-codex` | Claude Code headless (`claude -p`, `claude-code`, verified: `full`; `claude-sonnet-5` by default, one per worktree) | Codex (`codex`, verified: `partial`; `gpt-6.3-astra`, read-only sandbox) | a resumable Claude Code (`claude-code`, verified: `full`) session, woken into absence |
 | custom | any adapter in `polyctl adapters` (`--implementer codex` …) | `--reviewer-model` | the same architect block |
 
@@ -19,8 +19,8 @@ today (such as `claude-kiro`, where Kiro no longer works on this machine's accou
 family with itself (`claude-claude`) are kept out of `profiles.json`.
 
 ```bash
-polyctl init --profile agy-codex --effort high          # an agy (Gemini 4 Argon) implementer at high effort, reviewed by Codex (gpt-6.3-astra)
-polyctl init --profile codex-agy                        # a Codex (gpt-6.3-astra) implementer, reviewed by agy's read-only reviewer agent (Gemini 4 Argon)
+polyctl init --profile agy-codex --effort high          # an agy (Gemini 4 Neon) implementer at high effort, reviewed by Codex (gpt-6.3-astra)
+polyctl init --profile codex-agy                        # a Codex (gpt-6.3-astra) implementer, reviewed by agy's read-only reviewer agent (Gemini 4 Neon)
 polyctl init --profile claude-codex                     # a Claude Code (claude-sonnet-5) implementer, reviewed by Codex (gpt-6.3-astra)
 polyctl init --implementer claude-code --model claude-sonnet-5 --reviewer-model claude-opus-5 --review-tier same-family --by <name>
 ```
