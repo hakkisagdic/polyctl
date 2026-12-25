@@ -385,7 +385,7 @@ def _archive_part(name, what):
 
 
 def _archive_parts(tree, names):
-    """Those of `names` that are directories in `tree`, each once: a copy of a directory holds what is under it.
+    """Those of `names` that `tree` holds, each once: a copy of a directory holds what is under it.
 
     Two names that differ in case alone are one directory where the filesystem says so. One reached through a link
     below the other is no part of its copy, which holds the link: both stay, the second copy finds its name taken,
@@ -400,18 +400,27 @@ def _archive_parts(tree, names):
         return not any(os.path.islink(os.path.join(tree, *words[:end])) for end in range(depth + 1, len(words) + 1))
 
     parts = []
-    for name in sorted((name for name in names if os.path.isdir(os.path.join(tree, name))),
+    for name in sorted((name for name in names if os.path.lexists(os.path.join(tree, name))),
                        key=lambda name: name.count("/")):
         if not any(under(name, other) for other in parts):
             parts.append(name)
     return parts
 
 
+def _changed_harness_dirs(tree):
+    """The shipped harnesses' own directories in `tree` that hold something nobody committed.
+
+    The dirty check passes over them, so prune copies them; one as it was committed is on the branch (FAB-5768).
+    """
+    return [name.rstrip("/") for name in harness_dirs() if os.path.lexists(os.path.join(tree, name.rstrip("/")))
+            and _git_output(tree, "status", "--porcelain", "--", name.rstrip("/")).strip()]
+
+
 def prune_worktree(root, fact, apply=False, now=None, lane=None):
     """Retire one worktree that may go: archive its coordination state and branch tip, then remove both (#42).
 
-    The `.polyctl/` state, review artefacts and the mailbox go to ~/.polyctl/archive/<project>/,
-    and the branch tip stays reachable as refs/polyctl/archive/<branch>-<stamp>, so what the
+    The `.polyctl/` state, review artefacts, the mailbox and what a harness's own directory holds
+    uncommitted go to ~/.polyctl/archive/<project>/, and the branch tip stays reachable as refs/polyctl/archive/<branch>-<stamp>, so what the
     worktree held can still be read after it is gone. A mailbox or reviews name that is absolute or
     leaves the worktree is not copied, and the copy finishes before the worktree is removed.
     """
@@ -437,7 +446,9 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
     # Mail and reviews the dirty check exempts still live only in the worktree; archive them with the rest.
     # record=False: a dry run must not write a session while it reads the two names.
     cfg = load_config(root, record=False)
-    names, refused = [".polyctl", "semantic-review"], []
+    # `agent-mail` is asked for whatever the mailbox is called: the .gitignore polyctl writes names it, and what git
+    # ignores holds no worktree back (FAB-5768).
+    names, refused = [".polyctl", "semantic-review", "agent-mail"], []
     for what, name in (("reviews", cfg.get("reviews") or "semantic-review"),
                        ("mailbox", cfg.get("mailbox", "agent-mail"))):
         part, why = _archive_part(name, what)
@@ -446,10 +457,17 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
             continue
         shown = name if isinstance(name, str) and name and name == " ".join(name.split()) else f"the configured {what}"
         refused.append(f"archive nothing for {what} {shown}: {why}")
+    if os.path.isdir(fact["path"]):
+        names += _changed_harness_dirs(fact["path"])
     for part in _archive_parts(fact["path"], names):
-        steps.append(f"archive {part}/ to {archive}")
-        if apply:
-            shutil.copytree(os.path.join(fact["path"], part), os.path.join(archive, part), symlinks=True)
+        source, kept = os.path.join(fact["path"], part), os.path.join(archive, part)
+        folder = os.path.isdir(source)
+        steps.append(f"archive {part}{'/' if folder else ''} to {archive}")
+        if apply and folder:
+            shutil.copytree(source, kept, symlinks=True)
+        elif apply:
+            os.makedirs(os.path.dirname(kept), exist_ok=True)
+            shutil.copy2(source, kept, follow_symlinks=False)
     steps += refused
     if fact["branch"]:
         steps.append(f"keep {fact['branch']} at refs/polyctl/archive/{fact['branch']}-{stamp}")

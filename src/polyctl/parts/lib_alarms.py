@@ -1064,7 +1064,9 @@ def scheduler_hint():
 
 # ---- review scope ----------------------------------------------------------------
 
-COORDINATION_DIRS = (".polyctl/", "agent-mail/")      # and each shipped harness's own, from harness_dirs()
+# And each shipped harness's own, from harness_dirs(), and the configured reviews and mailbox: `agent-mail/` is one only
+# while it is the mailbox (FAB-5768).
+COORDINATION_DIRS = (".polyctl/",)
 
 
 def harness_dirs():

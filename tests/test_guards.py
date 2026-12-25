@@ -49,6 +49,16 @@ def test_product_dirty_ignores_coordination_dirs(project):
     assert len(A.product_dirty(root, project)) == 1
 
 
+def test_only_the_configured_mailbox_is_no_product(project):
+    """FAB-5768: `agent-mail/` passed as coordination state in a project whose mailbox has another name."""
+    root = project["root"]
+    for name in ("agent-mail", "post"):
+        os.makedirs(os.path.join(root, name), exist_ok=True)
+        open(os.path.join(root, name, "draft.txt"), "w", encoding="utf-8").write("x")
+    assert A.product_dirty(root, project) == ["?? post/"]
+    assert A.product_dirty(root, dict(project, mailbox="post")) == ["?? agent-mail/"]
+
+
 def test_name_time_parses_mailbox_stamps():
     t = A._name_time("20260905-0631-kiro-to-fable-BLOCKED-q.md")
     assert time.strftime("%Y%m%d-%H%M", time.localtime(t)) == "20260905-0631"
