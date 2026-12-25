@@ -603,10 +603,15 @@ def test_a_run_back_in_the_session_it_began_in_is_read_from_that_one(world):
     first = (_turn(now - 60, (now - 50, 9.0)), _turn(now + 1, (now + 2, 3.0)))
     _hold(world, "s-first", *first)
     _running(world)
-    Path(A.project_file(world.root, "held-sessions")).unlink()                # as a slice an older polyctl started
+    record = Path(A.project_file(world.root, "held-sessions"))
+    record.unlink()                                         # as a slice an older polyctl started
     assert A.note_held_session(world.root, world.cfg) is True
     _hold(world, "s-between", _turn(now + 20, (now + 21, 1.0)))
     assert A.note_held_session(world.root, world.cfg) is True
+    # Both were noted after the run began: the older polyctl kept no record.
+    rows = [dict(json.loads(line), at=int(now) + 5 * n) for n, line in enumerate(
+        record.read_text(encoding="utf-8").splitlines(), 1)]
+    record.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     _hold(world, "s-first", *first)
     # The session after the first was asked when it began, and the slice was parked for it (FAB-851).
     assert W.slice_budget(world.root, _cfg(world, slice_budget_spend=5.0), now=now + 40) is False
