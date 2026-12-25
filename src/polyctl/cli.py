@@ -675,6 +675,10 @@ def build_parser(root=None, prog=None):
     mc = sub.add_parser("mcp", help="serve project state to MCP clients (stdio)")
     mc.add_argument("action", choices=["serve", "config"], nargs="?", default="config")
     mc.add_argument("--allow-verify", action="store_true", help="expose the gate runner too")
+    # Each closes one access class of docs/mcp.md's table; `run` is closed until --allow-verify (FAB-792).
+    mc.add_argument("--no-read", action="store_true", help="serve no tool, resource or prompt that reads the project")
+    mc.add_argument("--no-write", action="store_true",
+                    help="serve no tool that writes to the project: with it, and no --allow-verify, the server is read-only")
     # A role the server does not know is refused here, naming the roles, and by the server itself: it was served every
     # tool, so a mistyped reviewer could report and acknowledge mail as the architect (HUNT-LEADS-SEC). Read without
     # case or surrounding space, as the server reads it (MCP-ROLES).

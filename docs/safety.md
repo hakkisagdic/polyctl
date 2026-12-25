@@ -909,10 +909,12 @@ whatever it ended as ([adapters.md](adapters.md#what-a-harness-says-it-supports-
 
 ## 6. Capability gating on MCP
 
-Every MCP tool has an access class ([mcp.md](mcp.md)): `read`, `write` or `run`. The one `run`
-tool, `polyctl_verify`, is off unless the server is started with `--allow-verify`. No tool injects a
+Every MCP tool has one access class ([mcp.md](mcp.md#capability-gating)): `read`, `write` or `run`. The one `run`
+tool, `polyctl_verify`, is off unless the server is started with `--allow-verify`, and `--no-read` and `--no-write`
+switch the other two off: `polyctl mcp serve --no-write` is a read-only server. A tool of a closed class is
+refused when called, not only left off the list, whatever the role (FAB-792). No tool injects a
 prompt into another agent's session or requests commit rights, the two things an attacker
-would want most. Not built yet: switching each class on by itself.
+would want most.
 
 ## 6b. Escalation lifts scope, never authority
 

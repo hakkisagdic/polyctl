@@ -27,6 +27,10 @@ with `--project all`, one server serves every project in polyctl's project regis
 (`project_registry_path`), each tool, resource and prompt naming its project, and
 refuses any project outside the registry.
 
+A fourth rule switches what a session may do to the project, whatever its role (FAB-792): each
+tool has one access class, `read`, `write` or `run`. `--no-read` and `--no-write` close a class,
+`--allow-verify` opens `run`, and a tool of a closed class is neither listed nor run.
+
 JSON-RPC 2.0 over stdio, standard library only.
 """
 import json
@@ -276,6 +280,32 @@ TOOLS = [
 
 EVERY_TOOL = tuple(tool["name"] for tool in TOOLS)
 
+# What calling each tool does to the project: `read` changes nothing in it, `write` records something in its
+# mailbox, decisions or ledgers, `run` runs its gates. One class a tool, the widest thing any of its arguments
+# does: polyctl_inbox records what it showed, and polyctl_fanout records a fan-out when asked to, so both write.
+# docs/mcp.md lists the same classes and tests/test_docs_names.py measures them; a tool with none is refused.
+ACCESS_CLASSES = ("read", "write", "run")
+TOOL_ACCESS = {
+    "polyctl_status": "read",
+    "polyctl_board": "read",
+    "polyctl_next": "read",
+    "polyctl_candidate": "read",
+    "polyctl_notices": "read",
+    "polyctl_fleet": "read",
+    "polyctl_inbox": "write",
+    "polyctl_ack": "write",
+    "polyctl_report": "write",
+    "polyctl_ask": "write",
+    "polyctl_decisions": "read",
+    "polyctl_propose": "write",
+    "polyctl_fanout": "write",
+    "polyctl_watchdog": "read",
+    "polyctl_verify": "run",
+}
+# The flag that closes each class that is open without one. `run` has none: it is closed until --allow-verify.
+CLOSING_FLAGS = {"read": "--no-read", "write": "--no-write"}
+ALLOW_RUN = "--allow-verify"
+
 # The tools each role's playbook uses, and the only ones a server started for that role lists or
 # runs (MCP-ROLES). The implementer's are the tools the playbook's "Talking" section names, and
 # polyctl_verify, the gate step of its loop, still behind --allow-verify. A reviewer judges a candidate:
@@ -343,7 +373,45 @@ def served_project(argv):
     return scope
 
 
-def role_notice(role):
+def closed_access(argv):
+    """The access classes the server's arguments close, in the order of `ACCESS_CLASSES` (FAB-792).
+
+    ValueError for any other `--no-...`: a mistyped `--no-wrte` read as no flag would serve every tool to a
+    client that was promised a read-only server, as a mistyped role once did (HUNT-LEADS-SEC).
+    """
+    unknown = [word for word in argv if word.startswith("--no-") and word not in CLOSING_FLAGS.values()]
+    if unknown:
+        known = ", ".join(CLOSING_FLAGS.values())
+        raise ValueError(f"polyctl mcp: {unknown[0]!r} is none of {known}, so the server does not start; "
+                         f"each closes one access class, and {ALLOW_RUN} opens `run`")
+    return tuple(access for access in ACCESS_CLASSES if CLOSING_FLAGS.get(access) in argv)
+
+
+def access_refusal(name, closed=()):
+    """Why a server that closes the classes `closed` does not serve the tool `name`, or None when it may."""
+    access = TOOL_ACCESS.get(name)
+    if access not in ACCESS_CLASSES:
+        return f"{name} has no access class, so it is not served"
+    if access in closed:
+        return f"{name} is a {access} tool, and this server was started with {CLOSING_FLAGS[access]}"
+    return None
+
+
+def served_tools(role, closed=(), allow_verify=False):
+    """The names of the tools a server lists: its role's, less those of a closed access class (MCP-ROLES, FAB-792).
+
+    A server that closes no class lists polyctl_verify with or without --allow-verify, as it did before classes could
+    be closed, and refuses the call. One that closes a class was asked for a list that says what can be done
+    here, so `run` is left off it too until --allow-verify opens it.
+    """
+    if not closed:
+        return role_tools(role)
+    shut = tuple(closed) + (() if allow_verify else ("run",))
+    return tuple(name for name in role_tools(role) if TOOL_ACCESS.get(name) in ACCESS_CLASSES
+                 and TOOL_ACCESS[name] not in shut)
+
+
+def role_notice(role, closed=()):
     """The line a server started with no role prints on stderr, or None.
 
     stderr, because stdout is the protocol: an MCP client keeps what its server writes there in
@@ -353,7 +421,9 @@ def role_notice(role):
         return None
     known = ", ".join(sorted(ROLE_TOOLS))
     init_cmd = render_suggested_command("init")
-    return (f"polyctl mcp: started with no --role, so every tool is served; the roles are {known}, "
+    flags = " ".join(CLOSING_FLAGS[access] for access in closed)
+    every = f"every tool {flags} leaves open" if closed else "every tool"
+    return (f"polyctl mcp: started with no --role, so {every} is served; the roles are {known}, "
             f"and `{init_cmd}` writes one into each registration a single role reads")
 
 
@@ -414,13 +484,14 @@ def _resolve_project(cfg, project_scope, requested):
     return (current, root, dict(cfg, root=root)), None
 
 
-def tools_for_role(role, project_scope=None):
-    """The tool definitions a server started for `role` and `project_scope` lists (MCP-ROLES, MCP-RES).
+def tools_for_role(role, project_scope=None, closed=(), allow_verify=False):
+    """The tool definitions a server started for `role` and `project_scope` lists (MCP-ROLES, MCP-RES), less those of
+    an access class it closes (`served_tools`, FAB-792).
 
     With `--project all`, every tool's inputSchema names `project` as a required string so each call
     identifies the registered project it acts on.
     """
-    served = role_tools(role)
+    served = served_tools(role, closed, allow_verify)
     listed = []
     for tool in TOOLS:
         if tool["name"] not in served:
@@ -706,11 +777,16 @@ def _cursor_error(params):
     return None
 
 
-def resources_list(cfg, project_scope=None, params=None):
-    """Answer `resources/list`: (result, error) for the served project or every registered project (MCP-RES)."""
+def resources_list(cfg, project_scope=None, params=None, closed=()):
+    """Answer `resources/list`: (result, error) for the served project or every registered project (MCP-RES).
+
+    Every resource is a read, so a server that closes `read` lists none (FAB-792).
+    """
     err = _cursor_error(params)
     if err is not None:
         return None, err
+    if "read" in closed:
+        return {"resources": []}, None
     resources = []
     for project, _, _ in _served_projects(cfg, project_scope):
         for spec in RESOURCE_SPECS:
@@ -725,11 +801,14 @@ def resources_list(cfg, project_scope=None, params=None):
     return {"resources": resources}, None
 
 
-def resource_templates_list(params=None):
-    """Answer `resources/templates/list`: (result, error) for per-project `polyctl://{project}/<kind>` URIs (MCP-RES)."""
+def resource_templates_list(params=None, closed=()):
+    """Answer `resources/templates/list`: (result, error) for per-project `polyctl://{project}/<kind>` URIs (MCP-RES),
+    none when `read` is closed."""
     err = _cursor_error(params)
     if err is not None:
         return None, err
+    if "read" in closed:
+        return {"resourceTemplates": []}, None
     templates = [{
         "uriTemplate": f"{RESOURCE_SCHEME}://{{project}}/{spec['kind']}",
         "name": spec["kind"],
@@ -740,16 +819,20 @@ def resource_templates_list(params=None):
     return {"resourceTemplates": templates}, None
 
 
-def resource_read(cfg, project_scope=None, params=None, negotiated=None):
+def resource_read(cfg, project_scope=None, params=None, negotiated=None, closed=()):
     """Answer `resources/read`: (result, error), read-only and refusing any project outside the registry (MCP-RES).
 
     In MCP `2025-06-18` an unknown or unserved resource URI answers with `-32002` (`Resource not found`);
-    in `2026-07-28` (SEP-2164) it answers with `-32602` (`Invalid params`).
+    in `2026-07-28` (SEP-2164) it answers with `-32602` (`Invalid params`). So does every URI, naming the flag, on
+    a server that closes `read` (FAB-792).
     """
     if not isinstance(params, dict) or not isinstance(params.get("uri"), str) or not params.get("uri"):
         return None, {"code": INVALID_PARAMS, "message": "Invalid params: uri is required"}
     uri = params["uri"]
     not_found_code = INVALID_PARAMS if negotiated == PROTOCOL_2026 else RESOURCE_NOT_FOUND
+    if "read" in closed:
+        return None, {"code": not_found_code, "data": {"uri": uri},
+                      "message": f"a resource is read, and this server was started with {CLOSING_FLAGS['read']}"}
     project, kind = _parse_resource_uri(uri)
     if project is None:
         return None, {"code": not_found_code, "message": f"Resource not found: {uri}", "data": {"uri": uri}}
@@ -800,9 +883,9 @@ PROMPT_SPECS = (
 PROMPT_SPEC_BY_NAME = {spec["name"]: spec for spec in PROMPT_SPECS}
 
 
-def prompts_for_role(role):
-    """The prompt specs whose ordered tools are all served for `role` (MCP-2026-2)."""
-    served = set(role_tools(role))
+def prompts_for_role(role, closed=()):
+    """The prompt specs whose ordered tools are all served for `role` (MCP-2026-2) and of no closed class (FAB-792)."""
+    served = {name for name in role_tools(role) if access_refusal(name, closed) is None}
     return tuple(spec for spec in PROMPT_SPECS if set(spec["tools"]).issubset(served))
 
 
@@ -815,7 +898,7 @@ def _prompt_arguments(spec, project_scope=None):
     return [project_arg] + [dict(arg) for arg in spec["arguments"]]
 
 
-def prompts_list(project_scope=None, params=None, role=None):
+def prompts_list(project_scope=None, params=None, role=None, closed=()):
     """Answer `prompts/list`: (result, error) for the menu prompts a person picks from (MCP-RES, MCP-2026-2)."""
     err = _cursor_error(params)
     if err is not None:
@@ -825,7 +908,7 @@ def prompts_list(project_scope=None, params=None, role=None):
         "title": spec["title"],
         "description": spec["description"],
         "arguments": _prompt_arguments(spec, project_scope),
-    } for spec in prompts_for_role(role)]
+    } for spec in prompts_for_role(role, closed)]
     return {"prompts": prompts}, None
 
 
@@ -904,7 +987,7 @@ def _prompt_text(name, project_name, root, slice_id=None, question_id=None):
     )
 
 
-def prompt_get(cfg, project_scope=None, params=None, role=None):
+def prompt_get(cfg, project_scope=None, params=None, role=None, closed=()):
     """Answer `prompts/get`: (result, error) naming the project and ordered polyctl tools to call (MCP-RES, MCP-2026-2)."""
     if not isinstance(params, dict) or not isinstance(params.get("name"), str):
         return None, {"code": INVALID_PARAMS, "message": "Invalid params: prompt name is required"}
@@ -920,6 +1003,9 @@ def prompt_get(cfg, project_scope=None, params=None, role=None):
             "message": (f"Invalid params: prompt {name!r} calls {', '.join(unserved)}, which is not served "
                         f"with --role {role}"),
         }
+    refused = [why for why in (access_refusal(tool, closed) for tool in spec["tools"]) if why is not None]
+    if refused:
+        return None, {"code": INVALID_PARAMS, "message": f"Invalid params: prompt {name!r} is not served: {refused[0]}"}
     raw_args = params.get("arguments")
     if raw_args is None:
         raw_args = {}
@@ -960,11 +1046,12 @@ def _attach_project(payload, project_name, project_scope):
     return payload
 
 
-def call(name, args, cfg, allow_verify, role=None, project_scope=None):
+def call(name, args, cfg, allow_verify, role=None, project_scope=None, closed=()):
     """Run one tool for a server started for `role` and `project_scope`, and return what it answers.
 
     A tool outside the role's set is refused here, not only left off the listing: a client can
     call a name it was never shown, and the refusal is the same whichever way the call arrives.
+    So is one of an access class in `closed`, whatever the role: the two narrow each other (FAB-792).
     With `--project all`, every call must name a project in polyctl's project registry (`project_registry_path`),
     and any project outside the registry is refused before the tool runs (MCP-RES).
     """
@@ -973,6 +1060,9 @@ def call(name, args, cfg, allow_verify, role=None, project_scope=None):
         return {"error": f"unknown tool {name}"}
     if name not in role_tools(role):
         return {"error": f"{name} is not one of the {role}'s tools; this server was started with --role {role}"}
+    refused = access_refusal(name, closed)
+    if refused is not None:
+        return {"error": refused}
     resolved, problem = _resolve_project(cfg, project_scope, args.get("project"))
     if problem is not None:
         return {"error": problem}
@@ -1348,7 +1438,7 @@ def main():
     # page, and each reply below is seven-bit JSON, which reads the same in any (#71).
     A.utf8_streams()
     root = None
-    allow_verify = "--allow-verify" in sys.argv
+    allow_verify = ALLOW_RUN in sys.argv
     if "-C" in sys.argv:
         root = sys.argv[sys.argv.index("-C") + 1]
     # The role and project scope the registration names (MCP-ROLES, MCP-RES): fixed for the session,
@@ -1358,11 +1448,12 @@ def main():
     try:
         role = served_role(sys.argv[1:])
         project_scope = served_project(sys.argv[1:])
+        closed = closed_access(sys.argv[1:])
     except ValueError as refused:
         print(refused, file=sys.stderr, flush=True)
         return 2
-    served = role_tools(role)
-    notice = role_notice(role)
+    served = served_tools(role, closed, allow_verify)
+    notice = role_notice(role, closed)
     if notice:
         print(notice, file=sys.stderr, flush=True)
     found = A.find_root(root)
@@ -1409,11 +1500,11 @@ def main():
                     if method == "server/discover":
                         result = _discover_result()
                     elif method == "tools/list":
-                        result = {"tools": tools_for_role(role, project_scope)}
+                        result = {"tools": tools_for_role(role, project_scope, closed, allow_verify)}
                     elif method == "tools/call":
                         p = params if isinstance(params, dict) else {}
                         args = p.get("arguments") if isinstance(p.get("arguments"), dict) else {}
-                        payload = call(p.get("name"), args, cfg, allow_verify, role, project_scope)
+                        payload = call(p.get("name"), args, cfg, allow_verify, role, project_scope, closed)
                         # Ride along on whatever the agent called. MCP has no way to push,
                         # so the next best thing is to attach the message to the next
                         # response it asks for — which costs nothing and arrives sooner
@@ -1441,15 +1532,15 @@ def main():
                         if isinstance(payload, dict) and "error" in payload:
                             result["isError"] = True
                     elif method == "resources/list":
-                        result, error = resources_list(cfg, project_scope, params)
+                        result, error = resources_list(cfg, project_scope, params, closed)
                     elif method == "resources/templates/list":
-                        result, error = resource_templates_list(params)
+                        result, error = resource_templates_list(params, closed)
                     elif method == "resources/read":
-                        result, error = resource_read(cfg, project_scope, params, negotiated=negotiated)
+                        result, error = resource_read(cfg, project_scope, params, negotiated=negotiated, closed=closed)
                     elif method == "prompts/list":
-                        result, error = prompts_list(project_scope, params, role=role)
+                        result, error = prompts_list(project_scope, params, role=role, closed=closed)
                     elif method == "prompts/get":
-                        result, error = prompt_get(cfg, project_scope, params, role=role)
+                        result, error = prompt_get(cfg, project_scope, params, role=role, closed=closed)
                     elif method == "ping":
                         result = {}
                     else:

@@ -281,8 +281,8 @@ every repository - stays too, named, and the uninstall exits 1, as it does for a
 behind; `--purge` then keeps `~/.polyctl`, whose registry is how the next run finds what was left.*
 
 *In polyctl since slice UPDATE-UNINSTALL-2: an MCP entry is polyctl's when it runs `polyctl … mcp serve`, with nothing after
-it but polyctl's own `--role` and `--allow-verify`, whatever its command is called. An entry named `polyctl` whose
-program was another one called polyctl was taken for polyctl's on its name alone, and removed. `polyctl remove --yes` finds
+it but polyctl's own `--role`, `--allow-verify`, `--no-read` and `--no-write`, whatever its command is called.
+An entry named `polyctl` whose program was another one called polyctl was taken for polyctl's on its name alone, and removed. `polyctl remove --yes` finds
 a project's entries as the uninstall does, under the key each adapter declares, and a file it cannot read
 stays, named, and the removal exits 1.*
 

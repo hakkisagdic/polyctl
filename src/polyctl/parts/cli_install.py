@@ -254,8 +254,8 @@ def _serves_polyctl(entry, root):
     skillkit.register_mcp writes {command: the polyctl it found, args: [-C, <root>, mcp, serve]}, followed by
     `--role <role>` when the registration names one (MCP-ROLES); an agent's own CLI, asked to register the
     same, keeps the command, and a polyctl run as `python -m polyctl` keeps its interpreter. So an entry is polyctl's when
-    its arguments end with `mcp serve` and nothing after it but polyctl's own options, `--role` and
-    `--allow-verify`, whatever its command is called: a server named `polyctl` whose program is another one
+    its arguments end with `mcp serve` and nothing after it but polyctl's own options, `--role`,
+    `--allow-verify` and the ones that close an access class (FAB-792), whatever its command is called: a server named `polyctl` whose program is another one
     called polyctl was taken for polyctl's on its name alone, and removed. And the `-C` right before `mcp serve` names
     this project, as every registration polyctl wrote does: one that serves another project, or any program whose
     arguments merely end in `mcp serve`, was taken with this project's and removed (LEADS-INSTALL). One polyctl
@@ -271,9 +271,10 @@ def _serves_polyctl(entry, root):
     named = os.path.join(root, os.path.expanduser(words[served[-1] - 1]))
     if os.path.normcase(os.path.realpath(named)) != os.path.normcase(os.path.realpath(root)):
         return False
+    from .mcp import ALLOW_RUN, CLOSING_FLAGS
     rest, index = words[served[-1] + 2:], 0
     while index < len(rest):
-        if rest[index] == "--allow-verify" or rest[index].startswith("--role="):
+        if rest[index] in (ALLOW_RUN, *CLOSING_FLAGS.values()) or rest[index].startswith("--role="):
             index += 1
         elif rest[index] == "--role" and index + 1 < len(rest):
             index += 2

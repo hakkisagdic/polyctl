@@ -365,7 +365,7 @@ start. Run anything in a repository whose owner has not approved it.
 | `polyctl source list|status|import` | external queues (Linear, Jira) feeding the board |
 | `polyctl handoff` | write a resume briefing when the centre runs out of quota |
 | `polyctl projects` / `polyctl adapters` | every workspace with a local agent session; supported agents |
-| `polyctl mcp serve [--project all]` / `polyctl mcp config` | the MCP server (tools, read-only resources and prompts) and its client config; with `--role <role>`, that role's tools alone; with `--project all`, every registered project |
+| `polyctl mcp serve [--project all]` / `polyctl mcp config` | the MCP server (tools, read-only resources and prompts) and its client config; with `--role <role>`, that role's tools alone; with `--project all`, every registered project; with `--no-write`, no tool that writes |
 | `polyctl a2a serve` / `polyctl a2a-mcp serve` | A2A: serve the board; bridge remote agents into MCP |
 | `polyctl billing [status\|plans\|subscribe\|meter\|invoices\|budget]` | plan tiers, usage metering, budget check and invoice ledger |
 | `polyctl security-scan [--json]` | scan staged or specified paths for secrets, API keys and PII |

@@ -585,6 +585,9 @@ def test_a_clone_is_removed_by_deleting_it_and_the_link_that_points_at_it(tmp_pa
     ({"command": "/usr/local/bin/polyctl", "args": ["-C", "/p", "mcp", "serve"]}, True),
     ({"command": "polyctl", "args": ["-C", "/p", "mcp", "serve", "--allow-verify", "--role", "reviewer"]}, True),
     ({"command": "polyctl", "args": ["-C", "/p", "mcp", "serve", "--role=architect"]}, True),
+    ({"command": "polyctl", "args": ["-C", "/p", "mcp", "serve", "--role", "reviewer", "--no-write"]}, True),      # FAB-792
+    ({"command": "polyctl", "args": ["-C", "/p", "mcp", "serve", "--no-read", "--allow-verify"]}, True),
+    ({"command": "polyctl", "args": ["-C", "/p", "mcp", "serve", "--no-writes"]}, False),
     ({"command": "/usr/local/bin/polyctl", "args": ["daemon", "start"]}, False),     # another program called polyctl
     ({"command": "polyctl", "args": []}, False),
     ({"command": "polyctl", "args": ["-C", "/p", "mcp", "serve", "--port", "1"]}, False),
