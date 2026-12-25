@@ -80,7 +80,7 @@ It runs the whole suite instead, and prints each reason, when:
 - git cannot compare what is pushed, the selection fails, or it is empty.
 
 Most modules of the package import each other, so a change to one of them usually passes the
-40%. What `affected` shortens is a push of tests, of documents, or of a module that stands apart.
+40%. What `affected` shortens is a push of tests or of documents.
 Any other value of `POLYCTL_PREPUSH_SCOPE` is named and runs as `full`.
 
 ## Lint and type checking

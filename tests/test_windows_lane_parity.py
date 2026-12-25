@@ -1,3 +1,4 @@
+# gate: kritik
 """The Windows lane runs the reviewer and authority tests the other lanes run (WINDOWS-LANE-PARITY).
 
 Each of those tests started a stand-in harness - a reviewer, a kiro-cli, an agy, an opencode, the conformance
