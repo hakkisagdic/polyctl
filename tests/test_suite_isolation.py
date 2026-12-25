@@ -267,7 +267,7 @@ def test_a_human_notice_in_a_test_reaches_the_stand_in_and_starts_no_desktop_not
     def guarded_run(argv, *args, **kwargs):
         first = argv[0] if isinstance(argv, (list, tuple)) and argv else argv
         program = os.path.splitext(os.path.basename(str(first).replace("\\", "/")))[0].lower()
-        if program in ("osascript", "powershell", "pwsh"):
+        if program in ("osascript", "powershell", "pwsh", "keyflip"):
             pytest.fail(f"a test started desktop notification program {first!r}")
         return real_run(argv, *args, **kwargs)
 
