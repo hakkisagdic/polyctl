@@ -102,7 +102,7 @@ def test_a_proposal_reaches_the_phone_with_a_button_to_accept_and_one_to_reject(
     ((text, keyboard),) = sent
     (question,) = A.decisions(proposing["root"])
     assert text.startswith(f"❓ *Rule proposal: {CHANGE}*") and WHY in text
-    assert [row[0]["callback_data"] for row in keyboard] == [f"{question['id']}:a", f"{question['id']}:b"]
+    assert [row[0]["callback_data"] for row in keyboard] == [telegram.button(proposing["root"], question["id"], key) for key in "ab"]
 
 
 def test_the_mcp_tool_proposes_as_the_command_does_and_says_where_the_answer_comes_back(proposing):

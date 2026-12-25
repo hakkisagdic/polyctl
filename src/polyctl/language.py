@@ -685,6 +685,8 @@ bu adrese gider; `polyctl alarms` merdiveni gösterir.
     "telegram.unauthorised": {"en": "unauthorised", "tr": "yetkisiz"},
     "telegram.recorded": {"en": "{option}) recorded", "tr": "{option}) kaydedildi"},
     "telegram.no-decision": {"en": "decision not found", "tr": "karar bulunamadı"},
+    "telegram.other-project": {"en": "another project asked this; answer it there with polyctl answer",
+                               "tr": "bunu başka bir proje sordu; orada polyctl answer ile yanıtla"},
     "telegram.no-such-decision": {"en": "There is no decision `{id}`.", "tr": "`{id}` diye bir karar yok."},
     "telegram.saved": {
         "en": "✅ Saved: `{name}`\n\n"

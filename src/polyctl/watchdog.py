@@ -2565,25 +2565,8 @@ def _run_usage(root, cfg, start, readings, counted):
     return unit, events
 
 
-def _usage_events(cfg, msgs, counted):
-    """(unit, [(window_start, at, grown)], when it began) from one of the implementer's transcripts, in the unit its
-    adapter declares.
-
-    Each usage record is read in its turn (`next_turn`, `add_usage`), so per-response records and
-    later records of a turn that already wrote usage before a slice started count from the slice's
-    start onwards, and a whole-turn usage summary whose turn opened before the start and closed after
-    it keeps its turn opening time (`window_start < start`) and is charged in full to the slice when no
-    other slice ran in that span. Replies the harness wrote in the model's place (`in_place_reply`)
-    count nothing, and an adapter that declares no usage telemetry or a transcript store that fails to
-    read raises so a spend budget never passes silently.
-    """
-    adapter = A.implementer_adapter(cfg)
-    shape = A.transcript_shape(adapter)
-    usage = shape["usage"]
-    unit = shape["unit"] or "unit"
-    if not usage:
-        name = A.implementer_adapter_id(cfg) or str((cfg.get("implementer") or {}).get("adapter") or "unknown")
-        raise SpendMissing(f"adapter {name!r} declares no transcript usage telemetry")
+def _session_usage(msgs, shape, usage, counted):
+    """([(window_start, at, grown)], when it began) from the transcript of one session."""
     recs = _read_transcript_records(msgs)
     turn, events, when, began = None, [], None, None
     for rec, subagent in A.with_subagents(recs, shape, msgs, read=_read_subagent_records):
@@ -2606,6 +2589,32 @@ def _usage_events(cfg, msgs, counted):
             events.append((lo, when, float(grown)))
             turn["at"] = when
             turn["steps"] = steps + 1
+    return events, began
+
+
+def _usage_events(cfg, msgs, counted):
+    """(unit, [(window_start, at, grown)], when it began) from one of the implementer's transcripts, in the unit its
+    adapter declares.
+
+    Each usage record is read in its turn (`next_turn`, `add_usage`), so per-response records and
+    later records of a turn that already wrote usage before a slice started count from the slice's
+    start onwards, and a whole-turn usage summary whose turn opened before the start and closed after
+    it keeps its turn opening time (`window_start < start`) and is charged in full to the slice when no
+    other slice ran in that span. Replies the harness wrote in the model's place (`in_place_reply`)
+    count nothing, and an adapter that declares no usage telemetry or a transcript store that fails to
+    read raises so a spend budget never passes silently. A subagent that is a session of its own in
+    the same store (`transcript.subagent_sessions`) is read as one, and what it spent counts.
+    """
+    adapter = A.implementer_adapter(cfg)
+    shape = A.transcript_shape(adapter)
+    usage = shape["usage"]
+    unit = shape["unit"] or "unit"
+    if not usage:
+        name = A.implementer_adapter_id(cfg) or str((cfg.get("implementer") or {}).get("adapter") or "unknown")
+        raise SpendMissing(f"adapter {name!r} declares no transcript usage telemetry")
+    events, began = _session_usage(msgs, shape, usage, counted)
+    for child in msgs.descendant_tails() if isinstance(msgs, A.DatabaseTail) else []:
+        events += _session_usage(child, shape, usage, counted)[0]
     return unit, events, began
 
 

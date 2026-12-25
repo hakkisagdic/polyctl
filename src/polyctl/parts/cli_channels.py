@@ -757,7 +757,7 @@ def _phone_decision(rec, cfg):
     hears of it.
     """
     from . import telegram
-    keyboard = [[{"text": f"{o['key']}) {o['label'][:40]}", "callback_data": f"{rec['id']}:{o['key']}"}]
+    keyboard = [[{"text": f"{o['key']}) {o['label'][:40]}", "callback_data": telegram.button(cfg["root"], rec["id"], o["key"])}]
                 for o in rec["options"] if not o.get("free_text")]
     return telegram.send(_decision_text(rec, cfg), cfg["root"], keyboard=keyboard)
 

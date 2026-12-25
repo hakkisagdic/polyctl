@@ -155,12 +155,14 @@ def test_architect_quota_until_golden_values(case, argv, err, reading, expected,
 
 
 # ── lib.burn_rate: credit readings to a projection ──
-ADAPTER = "kiro"         # the adapter whose readings are asked for; a fourth element is the one a reading came through
+ADAPTER = "kiro"         # the adapter whose readings are asked for; a fourth element is the one a reading came through,
+#                          and a fifth when its plan renews
 
 
 def _samples(root, rows):
     for at, used, account, *through in rows:
-        A.record_credit_sample(root, used, 10_000, reset_at=NOW + 30 * DAY, account=account, at=at,
+        A.record_credit_sample(root, used, 10_000, reset_at=through[1] if len(through) > 1 else NOW + 30 * DAY,
+                               account=account, at=at,
                                adapter=through[0] if through else ADAPTER)
 
 
@@ -182,6 +184,18 @@ BURN_RATE = [
      [(NOW - 30 * HOUR, 6_797, "acct-old"), (NOW - 20 * HOUR, 12_503, "acct-old"),
       (NOW - 9 * HOUR, 400, "acct-new"), (NOW - HOUR, 417, "acct-new")],
      {"per_day": 51.0, "before_reset": False, "account": "acct-new"}),
+    ("a plan that renewed is measured from there",
+     [(NOW - 30 * HOUR, 9_000, "acct-a", ADAPTER, NOW - 12 * HOUR), (NOW - 9 * HOUR, 100, "acct-a"),
+      (NOW - HOUR, 1_100, "acct-a")],
+     {"per_day": 3000.0, "remaining": 8900.0, "before_reset": True}),
+    ("a plan that renewed, read once since",
+     [(NOW - 30 * HOUR, 9_000, "acct-a", ADAPTER, NOW - 12 * HOUR), (NOW - HOUR, 100, "acct-a")], None),
+    ("a renewal told by the figure alone, the reading not saying when it renews",
+     [(NOW - 30 * HOUR, 9_000, "acct-a", ADAPTER, None), (NOW - 9 * HOUR, 100, "acct-a"), (NOW - HOUR, 1_100, "acct-a")],
+     {"per_day": 3000.0, "before_reset": True}),
+    ("a figure corrected downwards in the same period is no renewal",
+     [(NOW - 25 * HOUR, 500, "acct-a"), (NOW - 9 * HOUR, 490, "acct-a"), (NOW - HOUR, 700, "acct-a")],
+     {"per_day": 200.0, "before_reset": False}),
     ("a reading that does not name its account", [(NOW - 5 * HOUR, 100, "acct-a"), (NOW - HOUR, 500, None)], None),
     ("readings older than the window", [(NOW - 80 * HOUR, 100, "acct-a"), (NOW - 75 * HOUR, 9_000, "acct-a")],
      None),
@@ -303,7 +317,7 @@ GOLDEN = {
     W.quota_block_until: (QUOTA_BLOCK, 9),
     W.limit_window: (LIMIT_WINDOW, 2),
     W.architect_quota_until: (ARCHITECT_QUOTA, 7),
-    A.burn_rate: (BURN_RATE, 11),
+    A.burn_rate: (BURN_RATE, 16),
     cli._credits_problem: (CREDITS_PROBLEM, 12),
     A.rounds: (ROUNDS, 38),
 }

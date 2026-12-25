@@ -3819,7 +3819,7 @@ def _review_in_flight(state, now=None):
     if state.get("state") != "running":
         return False
     if state.get("pid"):
-        return A._pid_alive(state["pid"])
+        return A.review_runner_alive(state)
     return (now or time.time()) - float(state.get("submitted_at") or 0) < 60
 
 
@@ -4162,7 +4162,7 @@ def _claim_review_run(root, rid, started):
         if state.get("pid"):
             return None, (f"{rid} is run already, by pid {state['pid']}: a submitted review is run once; "
                           f"`polyctl reviews` shows it, and `polyctl review cancel {rid}` stops it")
-        state.update(pid=os.getpid(), started_at=int(started),
+        state.update(pid=os.getpid(), pid_start=A._process_start(os.getpid()), started_at=int(started),
                      phase={"what": "preparing", "on": "the candidate and its prompt", "since": int(started)})
         _write_review_state(root, state)
     return state, None

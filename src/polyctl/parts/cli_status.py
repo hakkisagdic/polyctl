@@ -860,8 +860,11 @@ def cmd_mail(cfg, args):
             A.ingest_mail(root, cfg)
         for f in hits:
             if A.mail_recipient_role(f, cfg, root=root) == "anyone":
-                A.mail_ledger_append(root, {"event": "consumed", "id": f, "by": reader,
-                                            "outcome": args.body or "processed"})
+                if not A.mail_ledger_append(root, {"event": "consumed", "id": f, "by": reader,
+                                                   "outcome": args.body or "processed"}):
+                    print(f"  {C['red']}not acked{C['reset']} {A.shown_text(f)}: .polyctl/ledger/mail.jsonl cannot be "
+                          "written, and that row is the acknowledgement")
+                    return 1
             else:
                 if store:
                     # Handling is a record; the message stays in the store (#80).
