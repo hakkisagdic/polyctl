@@ -326,14 +326,17 @@ def summarize_findings(findings, target="staged", scanned_files=None, skipped_fi
 def _write_reports(report, args):
     """Write the report files asked for and return `name=reason` for each that could not be; a scan that failed
     writes none, since a file with no findings in it reads as a clean one (FAB-1159)."""
-    failed = []
-    if report["verdict"] == "ERROR" or getattr(args, "sarif", None) is None:
-        return failed
+    asked = {name: getattr(args, name, None) for name in ("sarif", "junit")}
+    if report["verdict"] == "ERROR" or not any(path is not None for path in asked.values()):
+        return []
     from . import sarif         # here, since sarif reads this module's rules
-    try:
-        sarif.write_sarif(report, args.sarif)
-    except OSError as exc:
-        failed.append(f"sarif={' '.join(str(exc).split())}")
+    failed = []
+    for name, write in (("sarif", sarif.write_sarif), ("junit", sarif.write_junit)):
+        try:
+            if asked[name] is not None:
+                write(report, asked[name])
+        except OSError as exc:
+            failed.append(f"{name}={' '.join(str(exc).split())}")
     return failed
 
 

@@ -1,4 +1,4 @@
-"""The report files `polyctl security-scan` writes for a CI: SARIF 2.1.0 (FAB-1159).
+"""The report files `polyctl security-scan` writes for a CI: SARIF 2.1.0 (FAB-1159) and JUnit XML (FAB-1160).
 
 A report file is uploaded, often to where everyone who reads the repository reads it, so it holds what the terminal
 shows and less: the masked match and the fingerprint, never the matched text, and a file's path with
@@ -9,6 +9,7 @@ import os
 import re
 import stat
 import urllib.parse
+import xml.etree.ElementTree as ET
 
 from . import __version__
 from .security import RULES
@@ -16,6 +17,9 @@ from .storage import replace_file_durably
 
 UTF8 = "utf-8"
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+SUITE = "polyctl-security-scan"
+# What XML 1.0 has no way to write, not even escaped; a file name may hold any of it.
+_NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _LEVELS = {"BLOCKER": "error", "HIGH": "error", "MEDIUM": "warning", "LOW": "note"}
 
 
@@ -67,6 +71,26 @@ def to_sarif(report):
     }
 
 
+def _xml(text):
+    return _NOT_XML.sub("\ufffd", text)
+
+
+def to_junit(report):
+    """The JUnit XML of a `security.summarize_findings` report, as bytes: one suite, with a failed test case for each
+    finding, or one that passed when there is none."""
+    findings = report["findings"]
+    suite = ET.Element("testsuite", name=SUITE, tests=str(len(findings) or 1), failures=str(len(findings)), errors="0",
+                       skipped="0")
+    for f in findings:
+        case = ET.SubElement(suite, "testcase", classname=f"{SUITE}.{f['rule_id']}",
+                             name=_xml(f"{_shown_path(f['path'])}:{f['line']}"))
+        failure = ET.SubElement(case, "failure", type=f["rule_id"], message=_xml(f"{f['title']} ({f['masked_match']})"))
+        failure.text = _xml(f"{f['severity']}: {f['remediation']}\n{f['fingerprint']}")
+    if not findings:
+        ET.SubElement(suite, "testcase", classname=SUITE, name="no findings")
+    return ET.tostring(suite, encoding=UTF8, xml_declaration=True)
+
+
 def _write(path, data):
     """Write a report whole or not at all, over nothing but a file: a link in a pull request's checkout leads
     anywhere, and a device replaced is a device lost."""
@@ -82,3 +106,8 @@ def _write(path, data):
 def write_sarif(report, path):
     """Write the report's SARIF log to `path`; OSError when it cannot be written."""
     _write(path, (json.dumps(to_sarif(report), indent=2) + "\n").encode(UTF8))
+
+
+def write_junit(report, path):
+    """Write the report's JUnit XML to `path`; OSError when it cannot be written."""
+    _write(path, to_junit(report) + b"\n")
