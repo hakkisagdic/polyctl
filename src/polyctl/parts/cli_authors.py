@@ -50,8 +50,45 @@ def _candidate_authorship(cfg, candidate, recorded=None):
     """
     authors, said = _candidate_authors(cfg, candidate, recorded)
     if authors:
-        return {"state": A.AUTHOR_STATED, "candidate": candidate.get("digest"), "authors": authors, "stated_by": said}
+        contradicts = _contradicted(cfg, authors, recorded)
+        return {"state": A.AUTHOR_STATED, "candidate": candidate.get("digest"), "authors": authors, "stated_by": said,
+                **({"contradicts": contradicts} if contradicts else {})}
     return {"state": A.AUTHOR_NOT_ESTABLISHED, "candidate": candidate.get("digest"), "guess": _implementer_guess(cfg)}
+
+
+def _contradicted(cfg, authors, recorded=None):
+    """[{role, harness, family}] of the implementer role as polyctl has it, where the authors stated do not include its
+    family: now, and as a review of the same bytes recorded it, since the role may have moved on.
+
+    That is no fault by itself - the role says who is asked to write next - and it is what a false statement looks like.
+    """
+    impl = _implementer_guess(cfg)
+    rows = recorded.get("contradicts") if isinstance(recorded, dict) \
+        and isinstance(recorded.get("contradicts"), list) else []
+    rows = [row for row in rows if isinstance(row, dict) and row.get("family")]
+    if impl.get("family"):
+        row = {"role": "implementer", "harness": impl.get("adapter"), "family": impl["family"]}
+        rows += [row] if row not in rows else []
+    named = A.authorship_families({"authors": authors})
+    return [row for row in rows if str(row["family"]).strip().lower() not in named]
+
+
+def _contradictions(authorship):
+    """One line for each way an authorship record goes against what polyctl itself has on record."""
+    rows = authorship.get("contradicts") if isinstance(authorship, dict) else None
+    return [f"the author stated, {', '.join(A.authorship_families(authorship))}, does not include {row['family']}, the "
+            f"family of the {row.get('role')} polyctl has on record"
+            + (f" (harness {row['harness']})" if row.get("harness") else "")
+            + ": the statement is a claim, and polyctl cannot tell which of the two wrote it"
+            for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict) and row.get("family")]
+
+
+def _person_stated(authorship):
+    """Whether a person made one of the statements: at a terminal, where the environment names no agent harness and polyctl
+    started no role's turn, as every record of a person's act checks. It is a check of the environment, not a proof."""
+    said = authorship.get("stated_by") if isinstance(authorship, dict) else None
+    return any(isinstance(by, dict) and by.get("interactive") is True and not by.get("harness") and not by.get("role")
+               for by in (said if isinstance(said, list) else []))
 
 
 def _implementer_guess(cfg):
@@ -82,6 +119,23 @@ def _stated(authorship):
     return A._every_author(authors if isinstance(authors, list) else [])
 
 
+def _authors_text(authorship):
+    """The authors stated, each as `--author` takes it, on one line."""
+    return "; ".join(A.author_text(author) for author in _stated(authorship))
+
+
+def _stated_by(authorship):
+    """'stated, not proven, by ...': who made the statements of an authorship record, and what polyctl saw of them."""
+    by = []
+    for each in authorship.get("stated_by") or []:
+        if isinstance(each, dict):
+            who = " ".join(str(each[key]) for key in ("role", "actor") if each.get(key))
+            by.append(f"{who + ', ' if who else ''}login {each.get('user') or 'unknown'}, "
+                      f"{'a terminal attached' if each.get('interactive') else 'no terminal attached'}"
+                      + (f", in the agent harness {each['harness']} names" if each.get("harness") else ""))
+    return f"stated, not proven, by {'; '.join(dict.fromkeys(by)) or 'nobody recorded'}"
+
+
 def _authorship_line(authorship):
     """Who wrote a candidate and who said so, in one line, for a review's header and a grant's output."""
     if not isinstance(authorship, dict):
@@ -90,14 +144,7 @@ def _authorship_line(authorship):
         guess = authorship.get("guess") if isinstance(authorship.get("guess"), dict) else {}
         named = guess.get("family") or guess.get("adapter")
         return A.AUTHOR_NOT_ESTABLISHED + (f"; the implementer role names {named}, which is a guess" if named else "")
-    by = []
-    for each in authorship.get("stated_by") or []:
-        if isinstance(each, dict):
-            who = " ".join(str(each[key]) for key in ("role", "actor") if each.get(key))
-            by.append(f"{who + ', ' if who else ''}login {each.get('user') or 'unknown'}, "
-                      f"{'a terminal attached' if each.get('interactive') else 'no terminal attached'}")
-    return "; ".join(A.author_text(author) for author in _stated(authorship)) \
-        + f" - stated, not proven, by {'; '.join(dict.fromkeys(by)) or 'nobody recorded'}"
+    return f"{_authors_text(authorship)} - {_stated_by(authorship)}"
 
 
 def _unstated_text(cfg, authorship, item, refused):
@@ -145,6 +192,8 @@ def _review_authorship(cfg, args, person=False, say=print):
     if said and dropped:
         say(f"{C['dim']}stated before for these same bytes, and still counted: "
             f"{'; '.join(A.author_text(each) for each in dropped)}{C['reset']}")
+    for line in _contradictions(authorship):
+        say(f"{C['yellow']}contradiction{C['reset']}: {line}")
     if not person and not _stated(authorship):
         refused = _refuses_unstated(cfg)
         item = args.pinned_slice if hasattr(args, "pinned_slice") else (A.running_slice(cfg["root"]) or {}).get("id")
@@ -178,25 +227,31 @@ def _author_leaves_none(cfg, authorship):
         return None
     if M.is_strict(cfg):
         try:
-            _resolve_matrix(cfg, require_independent=True, stated=_stated(authorship))
+            _resolve_matrix(cfg, authorship, require_independent=True)
         except M.MatrixError as exc:
             return "capability matrix: " + "; ".join(exc.problems[:3])
         return None
     left, out = _reviewers_past_authors(cfg, authorship)
-    return _no_reviewer_past_authors(authorship, out) if out and not left else None
+    return _no_reviewer_past_authors(cfg, authorship, out) if out and not left else None
 
 
-def _no_reviewer_past_authors(authorship, out):
-    """Why nobody configured may review the candidate: who wrote it, each reviewer's reason, and what a person can do."""
+def _no_reviewer_past_authors(cfg, authorship, out):
+    """Why nobody configured may review the candidate: who wrote it, each reviewer's reason, that it is closed too where
+    it is, and what a person can do."""
     from . import tiers as T
+    each = []
+    for name, why in out:
+        closed = _closed_reason(cfg["root"], name)
+        each.append(f"{name}: {why}" + (f", and it is {closed}" if closed else ""))
     return (f"no configured reviewer may review this candidate, written by {', '.join(A.authorship_families(authorship))} "
-            f"as stated: {'; '.join(f'{name}: {why}' for name, why in out)}. A model reviewing its own family's output "
+            f"as stated: {'; '.join(each)}. A model reviewing its own family's output "
             f"shares its blind spots. {T.AUTHOR_WAYS_FORWARD}")
 
 
 def _author_header(authorship):
     """A review artefact's author line: one for a staged candidate, none for a landed range, which has its own."""
-    return [f"- author: {A.review_header_value(_authorship_line(authorship))}"] if authorship else []
+    return [f"- author: {A.review_header_value(_authorship_line(authorship))}"] \
+        + [f"- contradiction: {A.review_header_value(line)}" for line in _contradictions(authorship)] if authorship else []
 
 
 def _submitted_author(state):

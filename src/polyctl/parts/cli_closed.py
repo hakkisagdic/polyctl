@@ -116,31 +116,50 @@ def _reviewer_name(route, strict=False):
     return str(route.get("id") or (argv[0] if argv else "") or "reviewer")
 
 
-def _stops_at_closed(root, chain, position, strict, failures, labels):
-    """Whether the walk has come to a closed reviewer: noted as its failure, and said with why the ones before it gave no
-    review. Nothing of it is started, its version is not asked, and no quota is rotated for it."""
-    name = _reviewer_name(chain[position], strict)
+def _left_out(routes, chain):
+    """[(position, route)] of the configured routes a chain leaves out, each at the position in it that it stands before.
+
+    A walk reads their marks too. A route left out for its family - and a statement of who wrote the candidate, which any
+    agent may make, can put it there - would otherwise be passed over when closed, as if a person had opened it.
+    """
+    out, position = [], 0
+    for route in routes:
+        if any(route is each for each in chain):
+            position += 1
+        else:
+            out.append((position, route))
+    return out
+
+
+def _in_order(chain, left_out):
+    """The configured routes in their order again, from a chain and what _left_out placed between its routes."""
+    return [route for position in range(len(chain) + 1)
+            for route in [out for at, out in left_out if at == position] + chain[position:position + 1]]
+
+
+def _stops_at_closed(root, route, chain, position, strict, failures, labels):
+    """{name, reason} of the route the walk has come to, at `position` of its chain or left out just before it, when it is
+    closed, and None when it is not: said with why the ones before it gave no review. Nothing of it is started, its
+    version is not asked, and no quota is rotated for it."""
+    name = _reviewer_name(route, strict)
     reason = _closed_reason(root, name)
     if reason is None:
-        return False
-    labels[position] = name
-    failures[position] = {"ok": False, "out": "", "returncode": None, "kind": "closed", "retryable": False,
-                          "reason": reason}
+        return None
     print(f"{C['yellow']}{A.shown_text(name)} is not called{C['reset']}: {reason}")
     for earlier in range(position):
         if earlier in failures:
             print(f"  before it, {A.shown_text(labels.get(earlier, 'reviewer'))} gave no review: "
                   f"{A.shown_text(failures[earlier].get('reason') or 'no reason was given')}")
-    after = [A.shown_text(_reviewer_name(route, strict)) for route in chain[position + 1:]]
+    after = [A.shown_text(_reviewer_name(later, strict)) for later in chain[position:] if later is not route]
     print(f"  {C['dim']}it stops here" + (f": {', '.join(after)} after it is not tried either" if after else "")
           + f"; `polyctl reviewer` shows which reviewers are closed{C['reset']}")
-    return True
+    return {"name": name, "reason": reason}
 
 
 def _closed_stop(invocation):
-    """(position, why) of the closed reviewer a walk stopped at, or None."""
-    return next(((position, failure["reason"]) for position, failure in invocation["failures"].items()
-                 if failure.get("kind") == "closed"), None)
+    """(name, why) of the closed reviewer a walk stopped at, or None."""
+    closed = invocation.get("closed")
+    return (closed["name"], closed["reason"]) if closed else None
 
 
 def _closed_reviewer_lines(cfg):

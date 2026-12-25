@@ -73,6 +73,29 @@ def held_to(tier, stated):
     return UNESTABLISHED if tier == INDEPENDENT and not stated else tier
 
 
+def weakest(tiers):
+    """The tier of a review several reviewers answered parts of: the weakest any of them stands in."""
+    return next((each for each in tiers if each != INDEPENDENT), INDEPENDENT) if tiers else None
+
+
+def _is_the_implementer(reviewer, implementer):
+    """Whether a reviewer the configured implementer would refuse is that implementer itself: its actor, or its model.
+
+    Another model of the implementer's family is not. Where one of the two names no model they are taken for one when
+    the reviewer runs the implementer's own program, since nothing shows them to be two.
+    """
+    if not implementer:
+        return False
+    if reviewer.get("actor") and reviewer["actor"] == implementer.get("actor"):
+        return True
+    if tier(reviewer, dict(implementer, known=True), same_family=True)[1] is None:
+        return False
+    models = [str(each.get("model") or "").strip().lower() for each in (reviewer, implementer)]
+    if all(model and model != "auto" for model in models):
+        return models[0] == models[1]
+    return bool(reviewer.get("engine")) and reviewer["engine"] in (implementer.get("engines") or ())
+
+
 def tier(reviewer, author, same_family=False):
     """(tier, None) for the tier a reviewer stands in against the author of what it reviews, or (None, refusal).
 
@@ -84,16 +107,19 @@ def tier(reviewer, author, same_family=False):
       declared - the family it or its adapter declares, None when none does or the two disagree
       model    - the model it runs
       engine   - the program it runs
+      actor    - the actor of the project's table it is, where it is one
     `author` is what is known of whoever wrote the work:
       stated   - who wrote a staged candidate, as stated for it: [{family, model}], every one of them held to
+      implementer - beside `stated`, what is known of the configured implementer, by the keys below; left out once a
+                 person made the statement
       range    - a waived range under catch-up, held to `families`: recorded or named for it
       known    - an implementer is configured at all
-      family, declared, model - as for the reviewer
+      family, declared, model, actor - as for the reviewer
       engines  - the programs the implementer's adapter runs
     `same_family` is whether a person's opt-in into the same-family tier is in force.
 
     A refusal is a base - `author`, `person-family`, `tool-unnamed`, `range-unnamed`,
-    `unnamed-family`, `author-family`, `family` or `engine` - and, where the opt-in is in force and
+    `unnamed-family`, `author-family`, `implementer`, `family` or `engine` - and, where the opt-in is in force and
     still admits nothing, `/families`, `/model-unnamed` or `/model` after it. (None, None) is an
     implementer nobody configured: no tier can be established and nothing is refused, which
     `polyctl doctor` names as a problem rather than a review surface guessing a tier.
@@ -110,19 +136,21 @@ def tier(reviewer, author, same_family=False):
         # A model name is not a family, and a tool's provider reaches many (#86).
         return None, "tool-unnamed"
     if author.get("stated"):
-        # The role table's implementer is no part of it: who holds that role now need not have written this.
+        # Who holds the implementer role now need not have written this, so its family is not held to: only the implementer
+        # itself is, until a person says that another wrote it. A claim no person made lets no model review its own work.
         if not reviewer.get("declared"):
             return None, "unnamed-family"
         kin = [each for each in author["stated"] if each.get("family") == reviewer["declared"]]
+        itself = _is_the_implementer(reviewer, author.get("implementer"))
         if not kin:
-            return INDEPENDENT, None
+            return (None, "implementer") if itself else (INDEPENDENT, None)
         if not same_family:
             return None, "author-family"
         if not reviewer.get("model") or not all(each.get("model") for each in kin):
             return None, "author-family/model-unnamed"
         if str(reviewer["model"]).strip().lower() in {str(each["model"]).strip().lower() for each in kin}:
             return None, "author-family/model"
-        return SAME_FAMILY, None
+        return (None, "implementer") if itself else (SAME_FAMILY, None)
     if author.get("range"):
         # A waived range is held to the family that wrote it; nothing recorded its model (#65).
         families = author.get("families") or ()

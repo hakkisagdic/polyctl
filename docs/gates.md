@@ -282,8 +282,8 @@ polyctl commit-check --range HEAD --since-first-trailer   # all of history from 
 `polyctl commit` ends the message with git trailers naming the grant it held the index to: `Polyctl-Grant`,
 the grant's id; `Polyctl-Tree`, the index tree the grant names; `Polyctl-Verification`; and `Polyctl-Review` or
 `Polyctl-Waiver`, what the grant rested on, `Polyctl-Review: off` where the review switch was off. `Polyctl-Author` is
-who wrote the candidate, as [stated](roles.md#who-wrote-the-candidate) and not proven, or `not established`; a
-commit from before it carries none and still matches. They join a
+who wrote the candidate, as [stated](roles.md#who-wrote-the-candidate) and not proven; where nobody stated it
+the commit carries none, and matches as every commit from before that trailer does. They join a
 trailer block the message already ends with, such as its Co-Authored-By, and form one of their own
 otherwise, so `git interpret-trailers --parse` reads each. A message that already carries Polyctl-
 trailers is refused, not rewritten: they could only be another commit's.
@@ -292,7 +292,9 @@ trailers is refused, not rewritten: they could only be another commit's.
 `.polyctl/`: a commit amended, rebased or rewritten after its grant has another tree, and fails. Where the
 checkout's authority ledger can be read, a grant on record that names another tree, verification,
 review or waiver fails the commit too; a grant it does not hold fails nothing, since a grant stays in
-the ledger of the checkout that made it. A merge matches nothing (below). The
+the ledger of the checkout that made it. A merge matches nothing (below). polyctl 0.8.2 and older know no
+`Polyctl-Author` and refuse a commit that carries one: upgrade polyctl where this check runs before a commit whose author
+was stated lands. The
 tests workflow runs the check on every push to main, over the pushed range.
 
 *In polyctl since slice COMMIT-TRAILER: the trailers and the range check. The commit carries its authority

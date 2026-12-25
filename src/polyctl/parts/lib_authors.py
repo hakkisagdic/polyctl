@@ -126,9 +126,11 @@ def authorship_families(authorship):
     return sorted({str(author["family"]).strip().lower() for author in _every_author(authors or [])})
 
 
-def committed_families(statements, commit):
-    """The families stated for the candidate this commit landed - its tree, on its parent - as one line, or None."""
+def committed_claim(statements, commit):
+    """{authors, stated_by} stated for the candidate this commit landed - its tree, on its parent - or None."""
     heads = commit.get("parents") or [commit.get("parent")]
-    rows = [row for row in statements if row.get("index_tree") and row["index_tree"] == commit.get("tree")
-            and row.get("head") in heads and isinstance(row.get("authors"), list)]
-    return ", ".join(authorship_families({"authors": [author for row in rows for author in row["authors"]]})) or None
+    digests = {row.get("candidate") for row in statements
+               if row.get("index_tree") and row["index_tree"] == commit.get("tree") and row.get("head") in heads}
+    said = [stated_authors(statements, digest) for digest in sorted(str(each) for each in digests if each)]
+    authors = _every_author([author for each, _ in said for author in each])
+    return {"authors": authors, "stated_by": [by for _, each in said for by in each]} if authors else None

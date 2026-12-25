@@ -270,6 +270,8 @@ def _print_lite_window(window, choice=None, plan=False):
     print(f"lite window: {count} {noun}")
     for c in window:
         fam = f", family: {c['author_family']}" if c.get("author_family") else ""
+        claimed = ", ".join(A.authorship_families(c.get("claimed")))
+        fam += f", stated: {claimed}" if claimed else ""
         print(f"  {c['short']}  {A.shown_text(c.get('subject') or '')}  ({A.shown_text(c.get('author') or '')}{fam})")
     if plan:
         print("choices for `polyctl mode full --by <name>`:")
@@ -346,11 +348,12 @@ def _review_lite_commit(cfg, root, commit, by, boundary=None, statement=None):
         if statement and statement.get("family")
         else None
     )
-    if established or stated:
+    claimed = commit.get("claimed")                         # what was stated of it adds families, never replaces one
+    if established or stated or claimed:
         author = {
             "role": None, "actor": commit.get("author"), "adapter": None,
             "family": str(established).strip().lower() if established else None,
-            "grant": None, "stated": stated,
+            "grant": None, "stated": stated, **({"claimed": claimed} if claimed else {}),
         }
     else:
         author = None
@@ -2014,6 +2017,8 @@ def _catchup_author(item, statement):
         if statement and statement.get("family") else None
     author.update(family=str(recorded.get("family") or "").strip().lower() or None,
                   grant=item.get("grant"), stated=stated)
+    # What was stated of the candidate when it landed, beside what its grant recorded and never in its place (FAB-4945).
+    author.update({key: recorded[key] for key in ("claimed", "guess") if recorded.get(key)})
     return author
 
 

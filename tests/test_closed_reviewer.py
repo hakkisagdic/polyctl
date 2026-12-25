@@ -234,6 +234,111 @@ def test_the_second_family_an_enterprise_review_asks_is_held_by_its_mark(project
     assert reviewers.calls("two") == reviewers.calls("three") == 0
 
 
+def _typed_enterprise(root):
+    board = os.path.join(root, ".polyctl", "board.md")
+    text = open(board, encoding="utf-8").read()
+    open(board, "w", encoding="utf-8").write(
+        text.replace("## running\n", "## running\n- [S1] change · acceptance: it works · type: enterprise\n"))
+
+
+def test_a_submitted_enterprise_review_says_which_second_reviewer_was_closed(project, reviewers, monkeypatch, capsys):
+    root = project["root"]
+    _repo_with_change(root)
+    _typed_enterprise(root)
+    cfg = _chain(project, reviewers("one"), reviewers("two"))
+    spawned = []
+    assert _submit(cfg, monkeypatch, spawned) == 0
+    _close(cfg, "two")
+
+    assert cli.cmd_review(cfg, _args(run=spawned[0], boundary=None)) == 3
+
+    assert reviewers.calls("one") > 0 and reviewers.calls("two") == 0
+    capsys.readouterr()
+    assert cli.cmd_review(cfg, _args(action="collect", rid=spawned[0])) == 0
+    assert "enterprise not reviewed: the second reviewer family's two is not called: closed until" in _plain(capsys)
+
+
+# ---- a statement of who wrote the candidate opens no closed reviewer (FAB-4945) -----------------------------------
+
+def test_naming_the_closed_reviewers_family_as_an_author_does_not_carry_the_review_past_it(project, reviewers, capsys):
+    root = project["root"]
+    _repo_with_change(root)
+    cfg = _chain(project, reviewers("one", FAILS), reviewers("two"), reviewers("three"))
+    _close(cfg, "two")
+    capsys.readouterr()
+
+    assert cli.cmd_review(cfg, _args(authors=["google", "family-two"])) == 3
+
+    out = _plain(capsys)
+    assert reviewers.calls("one") > 0 and reviewers.calls("two") == reviewers.calls("three") == 0
+    assert "reviewer two not run: it declares the author's model family (family-two)" in out
+    assert "two is not called: closed until a person opens it" in out and "before it, one gave no review" in out
+    assert "three after it is not tried either" in out
+    (body,) = _artefacts(root)
+    assert "VERDICT: UNAVAILABLE" in body and "one: exited 17; two: closed until a person opens it" in body
+
+
+def test_a_closed_primary_of_the_authors_family_stops_the_review_and_an_answer_before_a_closed_one_stands(
+        project, reviewers, capsys):
+    _repo_with_change(project["root"])
+    cfg = _chain(project, reviewers("one"), reviewers("two"))
+    _close(cfg, "one")
+    assert cli.cmd_review(cfg, _args(authors=["family-one"])) == 3
+    assert reviewers.calls("one") == reviewers.calls("two") == 0
+    # The same marks, and the walk is answered before it comes to the closed one.
+    cfg = _chain(project, reviewers("two"), reviewers("one"))
+    assert cli.cmd_review(cfg, _args(authors=["family-one"])) == 0
+    assert reviewers.calls("one") == 0 and reviewers.calls("two") > 0
+
+
+def test_a_closed_reviewer_left_out_at_the_end_of_the_chain_ends_the_walk_with_no_second_pass(
+        project, reviewers, monkeypatch, capsys):
+    _repo_with_change(project["root"])
+    waits = []
+    monkeypatch.setattr(cli, "_review_retry_wait", waits.append)
+    cfg = _chain(project, reviewers("one", WAITS), reviewers("two"))
+    _close(cfg, "two")
+    assert cli.cmd_review(cfg, _args(authors=["family-two"])) == 3
+    assert waits == [] and "it stops here; `polyctl reviewer`" in _plain(capsys)
+
+
+def test_with_no_reviewer_left_the_refusal_says_that_one_is_closed_too(project, reviewers, capsys):
+    _repo_with_change(project["root"])
+    cfg = _chain(project, reviewers("one"))
+    _close(cfg, "one")
+    assert cli.cmd_review(cfg, _args(authors=["family-one"])) == 2
+    assert "(family-one), and it is closed until a person opens it" in _plain(capsys)
+
+
+def test_the_probe_and_the_second_family_stop_at_a_closed_reviewer_their_chain_leaves_out(project, reviewers, capsys):
+    one, two, three = reviewers("one", FAILS), reviewers("two"), reviewers("three")
+    kin = dict(project, implementer=dict(project["implementer"], family="family-two"))
+    cfg = _chain(kin, one, two, three)
+    _close(cfg, "two")
+    probe = cli._reviewer_probe(cfg)
+    assert (probe["kind"], probe["route"]) == ("closed", "two") and reviewers.calls("three") == 0
+
+    first = {"used": one, "used_position": 0, "chain": [one, three]}
+    extra, out, problem = cli._second_work_review(cfg, [one, three], first, "prompt", b"diff", None, "prompt", False, [],
+                                                  left_out=cli._left_out([one, two, three], [one, three]))
+    assert extra is None and "two is not called: closed" in problem and reviewers.calls("three") == 0
+
+
+def test_a_strict_walk_stops_at_a_closed_binding_of_the_authors_family(project, tmp_path, capsys):
+    counted = tmp_path / "fallback-calls"
+    _repo_with_change(project["root"])
+    cfg = _strict_config(project, fallback_script=f"open({str(counted)!r}, 'a').write('x')")
+    _close(cfg, "binding.primary")
+    capsys.readouterr()
+
+    assert cli.cmd_review(cfg, _args(authors=["review-family"])) == 3
+
+    assert not counted.exists() and "binding.primary is not called: closed" in _plain(capsys)
+    (body,) = _artefacts(project["root"])
+    assert [row["outcome"] for row in A.review_evidence(body)["reviewer_attempts"]] == ["ineligible", "not-attempted"]
+    assert "binding.primary: reviewer closed" in body and "its quota is kept" not in body
+
+
 def test_a_strict_projects_binding_is_closed_by_its_name(project, tmp_path, capsys):
     counted = tmp_path / "fallback-calls"
     root = project["root"]
@@ -259,7 +364,8 @@ def test_strict_evidence_says_a_route_after_the_closed_one_was_not_attempted(pro
     chain = resolution["reviewers"]
     attempts = cli._strict_attempt_snapshot(resolution, {
         "used_position": None, "chain": chain,
-        "failures": {0: {"kind": "closed", "reason": "closed"}}})
+        "failures": {0: {"kind": "closed", "reason": "closed"}},
+        "closed": {"name": "binding.primary", "reason": "closed"}})
 
     assert [(row["outcome"], row["reason"]) for row in attempts] == [("unavailable", "reviewer closed"),
                                                                      ("not-attempted", "")]

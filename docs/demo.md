@@ -122,6 +122,8 @@ is spent: the reviewer is a stand-in script.
 
      NEEDS_CHANGES  BLOCKER 0 · HIGH 1 · MEDIUM 0 · LOW 0
      semantic-review/2026-10-10-231432-88d8f85.md
+     author  google (stated, not proven)
+     tier  another model family
        - [HIGH] calc.py:9 - divide(1, 0) raises ZeroDivisionError: nothing in divide handles b == 0, where the boundary asks for a ValueError
    $ polyctl commit-ok
      REFUSED
@@ -151,6 +153,8 @@ is spent: the reviewer is a stand-in script.
 
      APPROVED  BLOCKER 0 · HIGH 0 · MEDIUM 0 · LOW 0
      semantic-review/2026-10-10-231436-88d8f85.md
+     author  google (stated, not proven)
+     tier  another model family
    $ polyctl commit-ok
      GRANTED  C-1791663277067680000
        verified V-1791663275 · review 2026-10-10-231436-88d8f85.md

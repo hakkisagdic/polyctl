@@ -2352,7 +2352,7 @@ def _section_journal(root, evidence, boundary, sections, chain):
 
 
 def _invoke_reviewer_sections(root, chain, prompt, sections, journal, timeout, strict, primary=None,
-                              candidate=None, cfg=None, tree=None, treeless=None, transport="spawn"):
+                              candidate=None, cfg=None, tree=None, treeless=None, transport="spawn", left_out=()):
     """Ask each section as its own call, each answer durable before the next (#26, P1-P4).
 
     A section answered before, for the same candidate, boundary, sections and
@@ -2378,7 +2378,7 @@ def _invoke_reviewer_sections(root, chain, prompt, sections, journal, timeout, s
             invocation = _invoke_reviewer_chain(root, chain, prompt + asked, timeout, strict, primary=primary,
                                                 candidate=candidate, tree=tree,
                                                 treeless=None if treeless is None else treeless + asked,
-                                                transport=transport)
+                                                transport=transport, left_out=left_out)
             if invocation["used"] is None:
                 partial = [f.get("partial") for f in invocation["failures"].values() if f.get("kind") == "stalled"]
                 if partial:
@@ -2446,18 +2446,29 @@ def _invoke_reviewer_sections(root, chain, prompt, sections, journal, timeout, s
     # Each section's own answer too: the combined output indents them, and a criterion is read at an answer's margin.
     return {"used": chain[position], "used_position": position, "attempt": attempt, "failures": {},
             "labels": (last or {}).get("labels") or {}, "chain": chain,
-            "sections": [_section_summary(row) for row in rows], "answers": [row["out"] for row in rows]}
+            "answered": sorted({row["position"] for row in rows}),
+            "sections": [_section_summary(row, None if strict else A.declared_family(chain[row["position"]])[0])
+                         for row in rows],
+            "answers": [row["out"] for row in rows]}
 
 
-def _section_summary(row):
+def _answering_routes(invocation):
+    """Every route that answered some part of a review, the one it is recorded under among them: a review asked section by
+    section can have been answered by several, and stands only as far as each of them may review (FAB-4945)."""
+    return [invocation["chain"][position] for position in invocation.get("answered") or ()] or [invocation["used"]]
+
+
+def _section_summary(row, family=None):
     summary = {"section": row["section"], "verdict": row["verdict"], "counts": row["counts"], "route": row["route"]}
+    if family:
+        summary["family"] = family
     if row.get("acp"):
         summary["transport"] = "acp"                                                    # (ACP-REVIEWER)
     return summary
 
 
 def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
-                           validate=None, candidate=None, tree=None, treeless=None, transport="spawn"):
+                           validate=None, candidate=None, tree=None, treeless=None, transport="spawn", left_out=()):
     """Walk fallbacks now; retry only structurally transient route positions.
 
     The whole walk shares one deadline (#100). A route starts only while the
@@ -2469,8 +2480,11 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
     route is handed `treeless` where one is given: the prompt without the note about
     the candidate's tree, which `_run_reviewer` unpacks for no tool (REVIEW-TREE-2).
     `transport` is `review.transport` as the review read its configuration (REVIEW-PATH-HIGHS).
+
+    The walk ends at the first closed reviewer in the order the project configured, one of `left_out` among them: the
+    routes that may not review this, as _left_out places them between the ones that may (REVIEWER-CLOSED).
     """
-    failures, transient, labels = {}, [], {}
+    failures, transient, labels, closed = {}, [], {}, {}
     budget = _review_chain_budget(timeout)
     deadline = time.monotonic() + budget
 
@@ -2491,9 +2505,20 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
         failure["retryable"] = False
         failures[position] = failure
 
+    def stops_at(position, route=None):
+        stop = _stops_at_closed(root, chain[position] if route is None else route, chain, position, strict, failures, labels)
+        if stop is None:
+            return False
+        closed.update(stop)
+        if route is None:
+            labels[position] = stop["name"]
+            failures[position] = {"ok": False, "out": "", "returncode": None, "kind": "closed", "retryable": False,
+                                  "reason": stop["reason"]}
+        return True
+
     def invoke(position, again=False):
         cand = chain[position]
-        if _stops_at_closed(root, chain, position, strict, failures, labels):
+        if stops_at(position):
             return None
         # The one machine-wide lock a review can wait on: a spent window is rotated under it (#32). The run
         # says it waits there only once the window is read spent, as it is about to wait. A route no person has
@@ -2522,7 +2547,7 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
                   f"it was not started.{C['reset']}")
             return None
         # That wait can take minutes, and the reviewer may have been closed meanwhile (REVIEWER-CLOSED).
-        if _stops_at_closed(root, chain, position, strict, failures, labels):
+        if stops_at(position):
             return None
         route_timeout = min(float(timeout), room())
         tool_route = not strict and _tool_route(cand)
@@ -2553,7 +2578,12 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
         print(f"{C['dim']}{label} {state}: {attempt['reason']}{C['reset']}")
         return None
 
-    for position in range(len(chain)):
+    for position in range(len(chain) + 1):
+        if any(stops_at(position, route) for at, route in left_out if at == position):
+            transient = []
+            break
+        if position == len(chain):
+            break
         if room() <= 0:
             for skipped in range(position, len(chain)):
                 not_reached(skipped)
@@ -2563,7 +2593,7 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
         result = invoke(position)
         if result is not None:
             return result
-        if failures[position].get("kind") == "closed":
+        if closed:
             transient = []          # the walk ends at a closed reviewer: none after it, and no second pass
             break
         if failures[position].get("retryable") is True:
@@ -2588,12 +2618,12 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
                 result = invoke(position, again=True)
                 if result is not None:
                     return result
-                if failures[position].get("kind") == "closed":
+                if closed:
                     break
 
     return {
         "used": None, "used_position": None, "attempt": None,
-        "failures": failures, "labels": labels, "chain": chain,
+        "failures": failures, "labels": labels, "chain": chain, "closed": closed or None,
     }
 
 
@@ -2656,7 +2686,8 @@ def _reviewer_probe(cfg, timeout=REVIEW_PROBE_TIMEOUT):
                 "reason": "configuration error: " + "; ".join(exc.problems[:3]),
                 "kind": "configuration-error",
             }
-        chain = [route for route in resolution["reviewers"] if route["eligible"]]
+        routes = resolution["reviewers"]
+        chain = [route for route in routes if route["eligible"]]
         primary = None
     else:
         if not rv.get("argv"):
@@ -2679,7 +2710,7 @@ def _reviewer_probe(cfg, timeout=REVIEW_PROBE_TIMEOUT):
             item for item in (rv.get("fallbacks") or [])
             if item.get("argv") and not _reviewer_ineligible(cfg, item, sessions)
         ]
-        primary = rv
+        routes, primary = A.reviewer_routes(cfg), rv
 
     expected = _reviewer_probe_nonce()
     prompt = (
@@ -2693,7 +2724,7 @@ def _reviewer_probe(cfg, timeout=REVIEW_PROBE_TIMEOUT):
         ),
         candidate=_reviewer_probe_diff(),
         # As this configuration was read and its reviewer judged, never the file read again (REVIEW-PATH-HIGHS).
-        transport=S.get(cfg, "review.transport"),
+        transport=S.get(cfg, "review.transport"), left_out=_left_out(routes, chain),
     )
     if invocation["used"] is not None:
         position = invocation["used_position"]
@@ -2719,15 +2750,16 @@ def _reviewer_probe(cfg, timeout=REVIEW_PROBE_TIMEOUT):
             f"{invocation['labels'].get(position, 'reviewer')}: {attempt['reason']}"
         )
     position, attempt = first if first is not None else (None, {})
+    route = invocation["labels"].get(position) if position is not None else None
     closed = _closed_stop(invocation)
     if closed:
         # Said first, and as what it is: the reviewer the probe stopped at was not called (REVIEWER-CLOSED).
-        position, attempt = closed[0], invocation["failures"][closed[0]]
-        said = f"{invocation['labels'][position]}: {closed[1]}"
+        route, attempt = closed[0], {"kind": "closed"}
+        said = f"{closed[0]}: {closed[1]}"
         details = [said] + [detail for detail in details if detail != said]
     return {
         "configured": True, "ok": False,
-        "route": invocation["labels"].get(position) if position is not None else None,
+        "route": route,
         "binary": attempt.get("binary"), "version": attempt.get("version"),
         "reason": "; ".join(details)[:400] or "no eligible reviewer route",
         "kind": attempt.get("kind", "unknown"),
@@ -2832,12 +2864,17 @@ def _implementer_engines(cfg):
 
 
 def _author_families(author):
-    """The model families that wrote a waived range: as its grant recorded, and as a person named it. A grant whose
-    candidate had several stated authors records them on one line (FAB-4945)."""
+    """The model families that wrote a waived range: the one its grant recorded, those stated for its candidate, and the
+    one a person names for the run. A statement adds families and takes none away (FAB-4945).
+
+    `guess` is the implementer role's family, held to beside a statement no person made where polyctl recorded no role
+    behind the grant: a person's own word replaces it.
+    """
     author = author if isinstance(author, dict) else {}
     stated = author.get("stated") if isinstance(author.get("stated"), dict) else {}
-    return sorted({name.strip().lower() for value in (author.get("family"), stated.get("family"))
-                   for name in str(value or "").split(",") if name.strip()})
+    named = [author.get("family"), stated.get("family")] + ([] if stated.get("family") else [author.get("guess")])
+    return sorted({str(value).strip().lower() for value in named if str(value or "").strip()}
+                  | set(A.authorship_families(author.get("claimed"))))
 
 
 def _author_line(author):
@@ -2847,7 +2884,12 @@ def _author_line(author):
         who = " ".join(str(author[key]) for key in ("role", "actor") if author.get(key))
         parts.append(f"{author['family']}, recorded by grant {author.get('grant') or 'unnamed'}"
                      + (f" ({who})" if who else ""))
+    claimed = A.authorship_families(author.get("claimed"))
+    if claimed:
+        parts.append(f"{', '.join(claimed)}, {_stated_by(author['claimed'])}")
     stated = author.get("stated") if isinstance(author.get("stated"), dict) else {}
+    if author.get("guess") and not stated.get("family"):
+        parts.append(f"{author['guess']}, the implementer role's, a guess beside a statement no person made")
     if stated.get("family"):
         parts.append(f"{stated['family']}, named by {stated.get('by')} (login {stated.get('user') or 'unknown'}, "
                      f"{'a terminal attached' if stated.get('interactive') else 'no terminal attached'})")
@@ -2942,13 +2984,15 @@ def _same_family_opt_in(cfg):
         else None
 
 
-def _resolve_matrix(cfg, **kwargs):
-    """M.resolve with the same-family opt-in this project has in force, so every caller sees one tier.
+def _resolve_matrix(cfg, authorship=None, **kwargs):
+    """M.resolve with the same-family opt-in this project has in force, and the authors `authorship` states for a staged
+    candidate, so every caller sees one tier.
 
     A reviewer change nobody has seen goes with each route resolved from the matrix, as with a configured route, so
     none starts (ROUTE-ARGV).
     """
-    resolution = M.resolve(cfg, same_family=_same_family_opt_in(cfg) is not None, **kwargs)
+    resolution = M.resolve(cfg, same_family=_same_family_opt_in(cfg) is not None, stated=_stated(authorship),
+                           person_stated=_person_stated(authorship), **kwargs)
     held = (cfg.get("_unseen") or {}).get("reviewer") if isinstance(cfg.get("_unseen"), dict) else None
     if held:
         for route in resolution.get("reviewers") or []:
@@ -2969,7 +3013,8 @@ def _review_decision(cfg, route, sessions=None, author=None, authorship=None):
     gathered here: session, family, model, engine. Which tier that makes is decided by
     tiers.tier alone, and a refusal reads as it always did. A route never stands in the
     person tier: only `polyctl person-review` records one. A staged candidate whose author was
-    stated (`authorship`) is held to that author, and the implementer role to nothing (FAB-4945).
+    stated (`authorship`) is held to that author and not to the implementer role's family; the
+    implementer itself reviews it only once a person made the statement (FAB-4945).
     """
     from . import tiers as T
     if not isinstance(route, dict):
@@ -2982,19 +3027,21 @@ def _review_decision(cfg, route, sessions=None, author=None, authorship=None):
     declared, why = A.declared_family(route)
     reviewer = {"identity": _reviewer_is_implementer(route, sessions), "tool": _tool_route(route),
                 "family": _stated_family(route), "declared": declared, "model": _route_model(route),
-                "engine": A._program_name(argv[0]) if argv and isinstance(argv[0], str) else None}
+                "engine": A._program_name(argv[0]) if argv and isinstance(argv[0], str) else None,
+                "actor": route.get("actor")}
+    impl = cfg.get("implementer") or {}
+    implementer = {"known": bool(impl), "family": _stated_family(impl),
+                   "declared": A.declared_family(impl)[0] if impl else None, "model": _route_model(impl),
+                   "engines": sorted(_implementer_engines(cfg)), "actor": impl.get("actor")}
     if author is not None:
         # A waived range is held to the family that wrote it, and no opt-in reaches it (#65).
         subject, same_family = {"range": True, "families": _author_families(author)}, False
     elif _stated(authorship):
-        subject = {"stated": _stated(authorship), "families": A.authorship_families(authorship)}
+        subject = {"stated": _stated(authorship), "families": A.authorship_families(authorship),
+                   "implementer": implementer if impl and not _person_stated(authorship) else None}
         same_family = _same_family_opt_in(cfg) is not None
     else:
-        impl = cfg.get("implementer") or {}
-        subject = {"known": bool(impl), "family": _stated_family(impl),
-                   "declared": A.declared_family(impl)[0] if impl else None, "model": _route_model(impl),
-                   "engines": sorted(_implementer_engines(cfg))}
-        same_family = _same_family_opt_in(cfg) is not None
+        subject, same_family = implementer, _same_family_opt_in(cfg) is not None
     tier, code = T.tier(reviewer, subject, same_family=same_family)
     return tier, code, _tier_refusal_text(code, reviewer, subject, why)
 
@@ -3015,6 +3062,8 @@ def _tier_refusal_text(code, reviewer, subject, why=None):
         "unnamed-family": f"{why}, so it cannot be shown to differ from the author's "
                           f"({', '.join(subject.get('families') or ())})",
         "author-family": f"it declares the author's model family ({reviewer.get('declared')})",
+        "implementer": "it is the configured implementer, the same actor or the same model, and no person stated that "
+                       "another wrote the candidate: a person does, with polyctl review --author in their own terminal",
         "family": f"it declares the implementer's model family ({reviewer.get('family')})",
         "engine": f"it runs the implementer's own engine ({reviewer.get('engine')})",
     }.get(base, base)
@@ -3053,7 +3102,9 @@ def _recorded_review_tier(cfg, evidence, reviewer_id):
     must stand in the tier it was recorded in: a reviewer that became the implementer's
     family, or an opt-in that was withdrawn, grants nothing on an old review. It is held to the authors
     stated for its candidate, in the review or since; a review with none is never "another model family", also
-    one recorded so before authors were stated (FAB-4945).
+    one recorded so before authors were stated. A review asked section by section is held to every reviewer
+    that answered one: it was recorded under the last of them alone, and an author's own family that had
+    answered the rest passed for another (FAB-4945).
     """
     from . import tiers as T
     evidence = evidence if isinstance(evidence, dict) else {}
@@ -3073,9 +3124,17 @@ def _recorded_review_tier(cfg, evidence, reviewer_id):
     stated = _stated(authorship)
     # Which model answered a request a person carried is that person's word: it declares no family to hold to an author.
     carried = evidence.get("transport") == "human-carried"
-    tier, refused = _review_tier(cfg, _configured_reviewer(cfg, reviewer_id), authorship=None if carried else authorship)
-    if refused:
-        return None, refused
+    tiers = []
+    for name in _answered_by(evidence, reviewer_id):
+        tier, refused = _review_tier(cfg, _configured_reviewer(cfg, name), authorship=None if carried else authorship)
+        if refused:
+            return None, refused if name == reviewer_id else f"{name} answered part of it, and {refused}"
+        was = _families_then(evidence, name) & set([] if carried else A.authorship_families(authorship))
+        if was and tier == T.INDEPENDENT:
+            # The configuration is a file the implementer writes: another family named in it since moves nothing.
+            return None, f"{name} declared the author's model family ({', '.join(sorted(was))}) when it reviewed"
+        tiers.append(tier)
+    tier = T.weakest(tiers)
     tier, recorded = T.held_to(tier, stated), T.held_to(recorded, stated)
     if recorded == T.UNESTABLISHED and tier == T.INDEPENDENT:
         recorded = tier                                 # its author was stated after it ran, and is another family
@@ -3085,6 +3144,22 @@ def _recorded_review_tier(cfg, evidence, reviewer_id):
     if recorded is None and tier == T.SAME_FAMILY:
         return None, "it was recorded without a tier, and its reviewer is of the implementer's family now"
     return (tier if tier is not None else recorded), None
+
+
+def _answered_by(evidence, reviewer_id):
+    """The reviewers a recorded review names: the one it is recorded under, then each other that answered a section of it."""
+    sections = evidence.get("sections") if isinstance(evidence, dict) else None
+    return list(dict.fromkeys([reviewer_id] + [str(section["route"]) for section in sections or []
+                                               if isinstance(section, dict) and section.get("route")]))
+
+
+def _families_then(evidence, name):
+    """The families a recorded review says this reviewer declared when it answered."""
+    recorded = evidence.get("reviewer") if isinstance(evidence.get("reviewer"), dict) else {}
+    said = [recorded.get("family")] if recorded.get("id") == name else []
+    said += [section.get("family") for section in evidence.get("sections") or []
+             if isinstance(section, dict) and section.get("route") == name]
+    return {str(family).strip().lower() for family in said if family}
 
 
 def _reviewer_group(suspended=False):
@@ -3104,7 +3179,10 @@ def _configured_reviewer(cfg, reviewer_id):
     for route in [primary] + list(primary.get("fallbacks") or []):
         if isinstance(route, dict) and route.get("id") == reviewer_id:
             return route
-    return {"id": reviewer_id}
+    # A route with no id is recorded under the program it ran, which names it where no other route without one runs it.
+    unnamed = [route for route in A.reviewer_routes(cfg) if not route.get("id") and isinstance(route.get("argv"), list)
+               and route["argv"] and A._program_name(str(route["argv"][0])) == A._program_name(str(reviewer_id))]
+    return unnamed[0] if len(unnamed) == 1 else {"id": reviewer_id}
 
 
 def _review_timeout(cfg):
@@ -4039,8 +4117,8 @@ def cmd_review_run(cfg, rid):
         newest = getattr(asked, "recorded", None)
         verdict = (newest or {}).get("verdict")
         state.pop("phase", None)
-        if getattr(asked, "closed", None):
-            state["reason"] = asked.closed                  # which reviewer was closed, where a collect shows it
+        if getattr(asked, "stopped", None):
+            state["reason"] = asked.stopped                 # what ended it with no verdict, where a collect shows it
         state.update(state="finished" if verdict in REVIEWER_VERDICTS else "unavailable" if code == 3 else "failed",
                      exit=code, verdict=verdict, artefact=(newest or {}).get("artefact"),
                      tier=(newest or {}).get("tier"), finished_at=int(time.time()))
@@ -4215,6 +4293,8 @@ def cmd_review_collect(cfg, args):
           f"verdict {state.get('verdict') or '—'}"
           + (f"  {C['yellow']}{T.label(state.get('tier'))}{C['reset']}" if T.weaker(state.get("tier")) else ""))
     print(f"  author: {_authorship_line(state.get('authorship'))}")
+    for line in _contradictions(state.get("authorship")):
+        print(f"  {C['yellow']}contradiction{C['reset']}: {A.shown_text(line)}")
     if state.get("artefact"):
         print(f"  review: {cfg.get('reviews', 'semantic-review')}/{state['artefact']}")
     if state.get("reason"):
@@ -4295,17 +4375,25 @@ def _work_review_refusals(cfg, profile, evidence, resolution=None):
     return reasons
 
 
-def _second_work_review(cfg, chain, first, prompt, diff_bytes, tree, treeless, strict, criteria, authorship=None):
-    """Ask another eligible family the whole boundary and retain its own evidence (AIDLC-1)."""
+def _second_work_review(cfg, chain, first, prompt, diff_bytes, tree, treeless, strict, criteria, authorship=None,
+                        left_out=()):
+    """Ask another eligible family the whole boundary and retain its own evidence (AIDLC-1).
+
+    A closed reviewer stops this walk as it stops the first one, wherever it stands in the configured order, but for
+    those that answered the first (REVIEWER-CLOSED).
+    """
     family = _work_reviewer_family(first["used"], strict)
     other = [route for route in chain if _work_reviewer_family(route, strict)
              and _work_reviewer_family(route, strict) != family]
     if not family or not other:
         return None, None, "configure another eligible reviewer family in reviewer.fallbacks or the capability matrix"
+    answered = _answering_routes(first)
     invocation = _invoke_reviewer_chain(
         cfg["root"], other, prompt, _review_timeout(cfg), strict,
         primary=cfg.get("reviewer") if not strict else None, candidate=diff_bytes, tree=tree,
-        treeless=treeless, transport=S.get(cfg, "review.transport"))
+        treeless=treeless, transport=S.get(cfg, "review.transport"),
+        left_out=_left_out([route for route in _in_order(chain, left_out)
+                            if not any(route is each for each in answered)], other))
     invocation = _reask_once(
         cfg, cfg["root"], invocation, prompt, _review_timeout(cfg), strict,
         primary=cfg.get("reviewer") if not strict else None, candidate=diff_bytes, tree=tree,
@@ -4313,7 +4401,7 @@ def _second_work_review(cfg, chain, first, prompt, diff_bytes, tree, treeless, s
     used = invocation["used"]
     if used is None:
         closed = _closed_stop(invocation)
-        return None, None, (f"the second reviewer family's {invocation['labels'][closed[0]]} is not called: {closed[1]}"
+        return None, None, (f"the second reviewer family's {closed[0]} is not called: {closed[1]}"
                             if closed else "second reviewer family unavailable; retry polyctl review when it can answer")
     out = invocation["attempt"]["out"]
     values = {key: A.re.findall(rf"^{key}:[ \t]*([0-9]{{1,9}})[ \t]*\r?$", out, A.re.M)
@@ -4438,8 +4526,8 @@ def _cmd_review_bare(cfg, args):
     matrix_resolution = None
     if strict:
         try:
-            matrix_resolution = _resolve_matrix(cfg, require_independent=True,
-                                                author_families=_author_families(author), stated=_stated(authorship))
+            matrix_resolution = _resolve_matrix(cfg, authorship, require_independent=True,
+                                                author_families=_author_families(author))
         except M.MatrixError as exc:
             print(f"{C['red']}{C['b']}CONFIGURATION ERROR{C['reset']}")
             for problem in exc.problems:
@@ -4466,7 +4554,7 @@ def _cmd_review_bare(cfg, args):
         past_authors, kin = _reviewers_past_authors(cfg, authorship) \
             if _stated(authorship) and not carried and not person else (None, [])
         if past_authors == []:
-            print(f"{C['red']}refused{C['reset']}: {_no_reviewer_past_authors(authorship, kin)}")
+            print(f"{C['red']}refused{C['reset']}: {_no_reviewer_past_authors(cfg, authorship, kin)}")
             return 2
         refused = None if carried or person or past_authors else _reviewer_ineligible(cfg, rv, author=author)
         if refused:
@@ -4663,7 +4751,8 @@ def _cmd_review_bare(cfg, args):
     # Strict mode resolves and validates the complete declared chain before this
     # point. Ineligible routes are evidence, never subprocess candidates.
     if strict:
-        chain = [route for route in matrix_resolution["reviewers"] if route["eligible"]]
+        routes = matrix_resolution["reviewers"]
+        chain = [route for route in routes if route["eligible"]]
     else:
         # Legacy selection remains byte-for-byte compatible when no matrix exists,
         # except that a fallback running as the implementer is never spawned (#60).
@@ -4679,6 +4768,9 @@ def _cmd_review_bare(cfg, args):
                 print(f"{C['dim']}fallback {fallback.get('id') or 'reviewer'} not run: {refused}{C['reset']}")
                 continue
             chain.append(fallback)
+        routes = [] if person or carried else A.reviewer_routes(cfg)
+    # What the chain leaves out still stands in the order the project configured, and a closed one stops the walk there.
+    left_out = _left_out(routes, chain)
     sections, lenses = (([], None) if candidate is not None and work_profile["review"] == "diff"
                         else review_sections(cfg, running, statement, diff))
     # Claims and context share what the chain can carry beside the diff, built to the least a
@@ -4806,12 +4898,12 @@ def _cmd_review_bare(cfg, args):
                 invocation = _invoke_reviewer_sections(
                     root, chain, prompt, sections, journal, _review_timeout(cfg), strict,
                     primary=rv if not strict else None, candidate=diff_bytes, cfg=cfg, tree=review_tree,
-                    treeless=treeless, transport=transport)
+                    treeless=treeless, transport=transport, left_out=left_out)
             evidence["sections"] = invocation.get("sections")
         else:
             invocation = _invoke_reviewer_chain(
                 root, chain, prompt, _review_timeout(cfg), strict, primary=rv if not strict else None,
-                candidate=diff_bytes, tree=review_tree, treeless=treeless, transport=transport,
+                candidate=diff_bytes, tree=review_tree, treeless=treeless, transport=transport, left_out=left_out,
             )
             invocation = _reask_once(
                 cfg, root, invocation, prompt, _review_timeout(cfg), strict, primary=rv if not strict else None,
@@ -4826,7 +4918,7 @@ def _cmd_review_bare(cfg, args):
         unavailable = []
         for position in range(len(chain)):
             attempt = invocation["failures"].get(position)
-            if attempt is None:
+            if attempt is None or attempt.get("kind") == "closed":
                 continue
             label = invocation["labels"].get(position, "reviewer")
             reason = (
@@ -4834,6 +4926,9 @@ def _cmd_review_bare(cfg, args):
                 if strict else attempt["reason"]
             )
             unavailable.append((label, reason))
+        closed = _closed_stop(invocation)
+        if closed:                              # last: the walk ended there
+            unavailable.append((closed[0], M.safe_unavailable_reason("closed") if strict else closed[1]))
         why = "; ".join(f"{label}: {reason}" for label, reason in unavailable) \
             or "no reviewer"
         d = os.path.join(root, cfg["reviews"])
@@ -4892,9 +4987,8 @@ def _cmd_review_bare(cfg, args):
         )
         A.record_notice(root, "review unavailable", why[:200], sent=False, key="review-unavailable")
         print(f"{C['yellow']}{C['b']}REVIEWER UNAVAILABLE{C['reset']}  {why}")
-        closed = _closed_stop(invocation)
         if closed:
-            args.closed = f"stopped at a closed reviewer, {invocation['labels'][closed[0]]}: {closed[1]}"
+            args.stopped = f"stopped at a closed reviewer, {closed[0]}: {closed[1]}"
             print(f"{C['dim']}Not a verdict, not a round. The review stopped at a closed reviewer, which was not called; "
                   f"none after it was tried.{C['reset']}")
             return 3
@@ -4905,9 +4999,10 @@ def _cmd_review_bare(cfg, args):
     second_out = None
     if candidate is not None and work_profile["reviewer_families"] == 2:
         extra, second_out, problem = _second_work_review(
-            cfg, chain, invocation, prompt, diff_bytes, review_tree, treeless, strict, criteria, authorship)
+            cfg, chain, invocation, prompt, diff_bytes, review_tree, treeless, strict, criteria, authorship, left_out)
         if problem:
-            print(f"enterprise not reviewed: {problem}")
+            args.stopped = f"enterprise not reviewed: {problem}"
+            print(args.stopped)
             return 3
         evidence["additional_review"] = extra
     out = invocation["attempt"]["out"]
@@ -4923,8 +5018,9 @@ def _cmd_review_bare(cfg, args):
     # The tier the review stands in goes wherever the review does (REVIEW-TIERS). A stand-in's
     # answer has none: which model answered is the person's word, not polyctl's.
     from . import tiers as T
-    review_tier = T.PERSON if person else None if carried else used.get("tier") if strict \
-        else _review_tier(cfg, used, author=author, authorship=authorship)[0]
+    review_tier = T.PERSON if person else None if carried else T.weakest([
+        route.get("tier") if strict else _review_tier(cfg, route, author=author, authorship=authorship)[0]
+        for route in _answering_routes(invocation)])
     if candidate is not None:
         review_tier = T.held_to(review_tier, _stated(authorship))
     if review_tier:
@@ -5162,8 +5258,10 @@ def _cmd_review_bare(cfg, args):
           f"BLOCKER {sev['BLOCKER']} · HIGH {sev['HIGH']} · "
           f"MEDIUM {sev['MEDIUM']} · LOW {sev['LOW']}")
     print(f"{C['dim']}{cfg['reviews']}/{name}{C['reset']}")
-    if T.weaker(review_tier):
-        print(f"{C['yellow']}tier{C['reset']}  {T.label(review_tier)}")
+    if _stated(authorship):
+        print(f"{C['dim']}author{C['reset']}  {A.shown_text(_authors_text(authorship))} (stated, not proven)")
+    if review_tier:
+        print(f"{C['yellow' if T.weaker(review_tier) else 'dim']}tier{C['reset']}  {T.label(review_tier)}")
     elif review_tier is None and not carried and not strict:
         print(f"{C['yellow']}tier{C['reset']}  not established: no implementer is configured, so the reviewer "
               "was compared with nobody — polyctl doctor")

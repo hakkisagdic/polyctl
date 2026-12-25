@@ -643,8 +643,9 @@ def landed_without_grant(root):
 # The trailers `polyctl commit` ends a message with, in this order: the grant, the index tree it names, the
 # verification it stood on, and the review or the waiver it rested on. A grant made with the review
 # switch off rested on neither, and its Polyctl-Review says `off`. Git reads a trailer's key without case.
-# Polyctl-Author, last, is who wrote the candidate as stated, or that nobody stated it: a grant that recorded neither,
-# every one from before FAB-4945 among them, writes none, and a commit without it is not held to one.
+# Polyctl-Author, last, is who wrote the candidate, as stated. Where nobody stated it there is none, as on every commit from
+# before FAB-4945: polyctl 0.8.2 and older refuse a trailer they do not know, and a project that states no author
+# goes on landing commits they accept.
 AUTHOR_TRAILER = "Polyctl-Author"
 COMMIT_TRAILERS = ("Polyctl-Grant", "Polyctl-Tree", "Polyctl-Verification", "Polyctl-Review", "Polyctl-Waiver", AUTHOR_TRAILER)
 TRAILER_PREFIX = "polyctl-"
@@ -683,10 +684,9 @@ def grant_trailers(grant):
         rested = ([("Polyctl-Review", grant["review"])] if grant.get("review") else []) \
             + ([("Polyctl-Waiver", waivers)] if waivers else [])
         named += rested or [("Polyctl-Review", REVIEW_OFF)]
-        authorship = grant.get("authorship")
-        if isinstance(authorship, dict):
-            named.append((AUTHOR_TRAILER, "; ".join(author_text(author) for author in _every_author(
-                authorship.get("authors") or [])) or AUTHOR_NOT_ESTABLISHED))
+        authorship = grant.get("authorship") if isinstance(grant.get("authorship"), dict) else {}
+        authors = _every_author(authorship.get("authors") or [])
+        named += [(AUTHOR_TRAILER, "; ".join(author_text(author) for author in authors))] if authors else []
     for key, value in named:
         if not isinstance(value, str) or not value or value != value.strip() \
                 or any(ch in value for ch in "\r\n\0"):
@@ -933,7 +933,7 @@ def record_authority(root, granted, reasons, tree, verification, token=None,
         # Who landed work a waiver stood in for; its later review is held to that family (#65).
         record["author"] = author
     if authorship is not None:
-        # Who wrote the candidate, as stated, or that nobody said; the commit's Polyctl-Author trailer (FAB-4945).
+        # Who wrote the candidate, as stated - the commit's Polyctl-Author trailer - or that nobody said (FAB-4945).
         record["authorship"] = authorship
     if move_only is not None:
         # The move proof a move-only grant stood on; catch-up runs it again on what landed (#44).
