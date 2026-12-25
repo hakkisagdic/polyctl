@@ -95,8 +95,10 @@ def family_name(value):
 
 
 def _model_name(value):
-    """A model as polyctl compares it: lowercased, without the provider a route puts before it; '' for none, or for `auto`."""
+    """A model as polyctl compares it: lowercased, without the provider before it, the context size, tag or release date
+    after it, and a version's dot as the dash other tools write; '' for none, or for `auto`."""
     name = str(value or "").strip().lower().rpartition("/")[2]
+    name = re.sub(r"(\[[^\]]*\]|@[\w.-]+|:(latest|free)|-20\d{6})+$", "", name).replace(".", "-")
     return "" if name == "auto" else name
 
 

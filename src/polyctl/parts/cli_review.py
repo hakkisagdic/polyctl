@@ -2863,21 +2863,6 @@ def _implementer_engines(cfg):
     return names
 
 
-def _author_families(author):
-    """The model families that wrote a waived range: the one its grant recorded, those stated for its candidate, and the
-    one a person names for the run. A statement adds families and takes none away (FAB-4945).
-
-    `guess` is the implementer role's family, held to beside a statement no person made where polyctl recorded no role
-    behind the grant: a person's own word replaces it.
-    """
-    author = author if isinstance(author, dict) else {}
-    stated = author.get("stated") if isinstance(author.get("stated"), dict) else {}
-    named = [author.get("family"), stated.get("family")] + ([] if stated.get("family") else [author.get("guess")])
-    from . import tiers as T
-    return sorted({T.family_name(value) for value in named if T.family_name(value)}
-                  | set(A.authorship_families(author.get("claimed"))))
-
-
 def _author_line(author):
     """Who wrote a waived range, and who said so, for its retrospective review's header."""
     parts = []
@@ -2889,8 +2874,9 @@ def _author_line(author):
     if claimed:
         parts.append(f"{', '.join(claimed)}, {_stated_by(author['claimed'])}")
     stated = author.get("stated") if isinstance(author.get("stated"), dict) else {}
-    if author.get("guess") and not stated.get("family"):
-        parts.append(f"{author['guess']}, the implementer role's, a guess beside a statement no person made")
+    beside = [family for family in _range_families(author) if family not in claimed + [author.get("family")]]
+    if beside and not stated.get("family"):
+        parts.append(f"{', '.join(beside)}, the implementer role's, held to beside a statement no person made")
     if stated.get("family"):
         parts.append(f"{stated['family']}, named by {stated.get('by')} (login {stated.get('user') or 'unknown'}, "
                      f"{'a terminal attached' if stated.get('interactive') else 'no terminal attached'})")
@@ -3033,7 +3019,7 @@ def _review_decision(cfg, route, sessions=None, author=None, authorship=None):
     impl = cfg.get("implementer") or {}
     if author is not None:
         # A waived range is held to the family that wrote it, and no opt-in reaches it (#65).
-        subject, same_family = {"range": True, "families": _author_families(author)}, False
+        subject, same_family = {"range": True, "families": _range_families(author)}, False
     elif _stated(authorship):
         subject = {"stated": _stated(authorship), "families": A.authorship_families(authorship),
                    "implementers": _implementers_held(cfg, authorship)}
@@ -4514,7 +4500,7 @@ def _cmd_review_bare(cfg, args):
         return 2
     # Who wrote a waived range under retrospective review; set only by catchup (#65).
     author = getattr(args, "author", None)
-    if author is not None and not _author_families(author):
+    if author is not None and not _range_families(author):
         print(f"{C['red']}No reviewer may review this range:{C['reset']} the family of the model that "
               "wrote it is not established.")
         return 2
@@ -4539,7 +4525,7 @@ def _cmd_review_bare(cfg, args):
     if strict:
         try:
             matrix_resolution = _resolve_matrix(cfg, authorship, require_independent=True,
-                                                author_families=_author_families(author))
+                                                author_families=_range_families(author))
         except M.MatrixError as exc:
             print(f"{C['red']}{C['b']}CONFIGURATION ERROR{C['reset']}")
             for problem in exc.problems:

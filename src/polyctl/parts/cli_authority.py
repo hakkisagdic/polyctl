@@ -1402,9 +1402,8 @@ def _cmd_commit_ok_bare(cfg, args):
             # Its later review is held to who is said to have written it beside the role that lands it, never in its
             # place: a statement any agent can make would let that role's own family review it (FAB-4945).
             author["claimed"] = {"authors": _stated(authorship), "stated_by": authorship.get("stated_by") or []}
-            if not author["family"] and not _person_stated(authorship):
-                guess = _implementer_guess(cfg).get("family")
-                author.update({"guess": guess} if guess else {})
+            held = _held_at_grant(cfg, authorship)
+            author.update({"held": held} if held else {})
         A.record_authority(
             root, True, [], now, ver["id"], token,
             review=review_name, reviewer=rwho, candidate=candidate, scope=scope,
