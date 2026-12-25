@@ -33,7 +33,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 ### Behaviour changes
 
 - The Codex adapter's default and review model are both `gpt-6.3-astra`: `polyctl init --profile` writes it for the Codex implementer and reviewer, and a configuration that names another model keeps it. Codex as both implementer and `--review-tier same-family` reviewer now needs `--reviewer-model` (or `--model`) to name another Codex model, since a model never reviews its own work (FAB-5241).
-- The agy adapter's default and review model are both `gemini-4-neon-high`: `gemini-4-argon-high` is no longer in the list of `agy models`, and a new `polyctl init --profile agy-codex` ended on "invalid model selection" at its first request. A configuration that names the old model keeps it: write the new one as `model` in its `implementer` or `reviewer` block of `.polyctl/config.json`. The reviewer agent was measured on agy 1.6.4 (FAB-4944).
+- The agy adapter's default and review model are both `gemini-4-neon-high`: `gemini-4-argon-high` is no longer in the list of `agy models`, and a new `polyctl init --profile agy-codex` ended on "invalid model selection" at its first request. A configuration that names the old model keeps it: in `.polyctl/config.json`, write the new one as `model` in the `implementer` block; the `reviewer` block names its model in the `--model=` part of `argv` and in `id`, so change both there. The reviewer agent was measured on agy 1.6.4 (FAB-4944).
 
 ### New commands
 
