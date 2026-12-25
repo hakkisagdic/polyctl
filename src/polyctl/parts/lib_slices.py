@@ -289,6 +289,11 @@ def worktree_facts(root, cfg, sizes=False):
         except RuntimeError:
             dirty = []
             keep.append("status unreadable; inspect the worktree and retry pruning")
+        try:
+            hidden = _changes_git_hides(path) if exists else []
+        except (OSError, RuntimeError):
+            hidden = []
+            keep.append("the files git was told not to look at cannot be read; inspect the worktree and retry pruning")
         flying = reviews_in_flight(path) if exists else []
         if index == 0:
             keep.append("the main checkout")
@@ -296,6 +301,8 @@ def worktree_facts(root, cfg, sizes=False):
             keep.append("the checkout asking")
         if dirty:
             keep.append(f"{len(dirty)} uncommitted product change(s)")
+        if hidden:
+            keep.append(_hidden_shown(hidden))
         if flying:
             keep.append(f"review in flight: {', '.join(flying)}")
         if os.path.normcase(real) in lanes:
@@ -433,6 +440,60 @@ def _ignored_and_lost(tree, kept):
         name.rstrip("/") == part or name.startswith(part + "/") for part in kept)), key=lambda name: name.endswith("/"))
 
 
+def _changes_git_hides(tree):
+    """The tracked files of `tree` that differ from what is staged and that `git status` passes over, since they are marked
+    `skip-worktree` or `assume-unchanged`: a local setting kept that way was deleted with nobody told (FAB-5768).
+
+    Asked of a copy of the index with the marks taken off. A file that is not there is no change of anyone's: a sparse
+    checkout marks each file it leaves out.
+    """
+    import shutil
+    import tempfile
+    # `S` is skip-worktree; a small letter is assume-unchanged.
+    marked = [entry[2:] for entry in _git_output(tree, "ls-files", "-v", "-z").split(b"\0")
+              if entry[:1] == b"S" or entry[:1].islower()]
+    marked = [name for name in marked if os.path.lexists(os.path.join(os.fsencode(tree), name))]
+    if not marked:
+        return []
+    index = os.path.join(tree, os.fsdecode(_git_output(tree, "rev-parse", "--git-path", "index")).rstrip("\n"))
+    with tempfile.TemporaryDirectory(prefix="polyctl-index-") as folder:
+        env = {"GIT_INDEX_FILE": os.path.join(folder, "index")}
+        shutil.copyfile(index, env["GIT_INDEX_FILE"])
+        for at in range(0, len(marked), 200):
+            names = [os.fsdecode(name) for name in marked[at:at + 200]]
+            for mark in ("--no-skip-worktree", "--no-assume-unchanged"):
+                _git_output(tree, "update-index", mark, "--", *names, env=env)
+        listed = _git_output(tree, "status", "--porcelain", "-z", "--untracked-files=no", env=env).split(b"\0")
+    changed = {entry[3:] for entry in listed if entry[1:2] not in (b"", b" ")}
+    return sorted(os.fsdecode(name) for name in changed & set(marked))
+
+
+def _hidden_shown(names):
+    """One line on the files `_changes_git_hides` names, and how to have git show them."""
+    return (f"{len(names)} changed file(s) git was told not to look at: "
+            + ", ".join(shown_text(name) for name in names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+            + " (git update-index --no-skip-worktree --no-assume-unchanged <file> shows them again)")
+
+
+def _left_detached(root, tree):
+    """The commits a detached HEAD of `tree` was left at and nothing reaches now.
+
+    Git tells of one once, when the branch is checked out again; after that only the worktree's own log of HEAD holds it,
+    which goes with the worktree (FAB-5768). An amended or rebased commit is not one: another took its place.
+    """
+    try:
+        log = _git_output(tree, "log", "-g", "--format=%gs", "HEAD", "--").decode(UTF8, "replace")
+    except RuntimeError:
+        return []                                       # no log is kept there, or no commit was ever made
+    left = []
+    for commit in re.findall(r"^checkout: moving from ([0-9a-f]{40}(?:[0-9a-f]{24})?) to ", log, re.M):
+        # Asked in the worktree, whose own HEAD counts.
+        if commit not in left and git_text(tree, "rev-list", "--max-count=1", commit, "--not", "--all", "HEAD"):
+            left.append(commit)
+    # One that another of them holds needs no ref of its own.
+    return _git_output(tree, "merge-base", "--independent", *left).decode(UTF8).split() if left else []
+
+
 def _worktree_tips(root, fact):
     """(the commit checked out in the worktree, whether no branch has it, its branch's tip) as git reads them now."""
     path, branch = fact["path"], fact.get("branch")
@@ -481,6 +542,9 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
     if apply and os.path.isdir(fact["path"]):
         if changes():
             raise RuntimeError("uncommitted product changes appeared; keep the worktree and commit or save them first")
+        hidden = _changes_git_hides(fact["path"])
+        if hidden:
+            raise RuntimeError(f"{_hidden_shown(hidden)}; keep the worktree and commit or save them first")
     stamp = datetime.fromtimestamp(time.time() if now is None else now).strftime("%Y%m%d-%H%M%S")
     name = os.path.basename(os.path.normpath(fact["path"]))
     archive = os.path.join(HOME, ".polyctl", "archive", project_key(root), f"worktree-{name}-{stamp}")
@@ -529,6 +593,11 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
         steps.append(f"keep the detached commit {head[:12]} at refs/polyctl/archive/detached/{head[:12]}-{stamp}")
         if apply:
             _git_output(root, "update-ref", f"refs/polyctl/archive/detached/{head[:12]}-{stamp}", head)
+    for left in _left_detached(root, fact["path"]) if os.path.isdir(fact["path"]) else []:
+        steps.append(f"keep {left[:12]}, committed on a detached HEAD and on no branch, at "
+                     f"refs/polyctl/archive/detached/{left[:12]}-{stamp}")
+        if apply:
+            _git_output(root, "update-ref", f"refs/polyctl/archive/detached/{left[:12]}-{stamp}", left)
     if fact["branch"]:
         steps.append(f"keep {fact['branch']} at refs/polyctl/archive/{fact['branch']}-{stamp}")
         if apply:
@@ -537,6 +606,9 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
     if apply and os.path.isdir(fact["path"]):
         if changes():
             raise RuntimeError("uncommitted product changes appeared while archiving; keep the worktree and save them")
+        hidden = _changes_git_hides(fact["path"])
+        if hidden:
+            raise RuntimeError(f"{_hidden_shown(hidden)}; keep the worktree and save them")
         # Last, so that as little as can be stands between this look and the removal (FAB-5768).
         if _worktree_tips(root, fact) != tips:
             raise RuntimeError("a commit was made or checked out while archiving; keep the worktree and look again")

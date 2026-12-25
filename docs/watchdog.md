@@ -255,7 +255,9 @@ the session the implementer holds each time it changed, written before a slice m
 watchdog cycle. An earlier session whose transcript is gone, one polyctl could not tell from another role's,
 or one that spent in another unit than the current one parks the slice with that reading. So does a run with
 no session on record for its start - one an older polyctl started - when the first session known began after
-the run did. A session that came and went between two cycles is on no record and is not counted.
+the run did. A session that came and went between two cycles is on no record and is not counted. With
+`"session": "auto"` the newest session of the project's folder is the implementer's, so one a person opens there
+beside it counts to the slice too: pin the session, or open yours in another folder.
 
 ## The architect at its usage limit
 

@@ -356,8 +356,10 @@ replace it; the review's header calls them stated, not proven. Where no person m
 whoever held the implementer role when it was made, and when the grant was given, is held to as well, and where one of
 them names no family the range waits, its author not established, until a person names the author with
 `polyctl catchup --author-family <family> --by <name>`. A grant given in a session polyctl did not start records no
-family: the implementer role's stands in for it, and in a capability-matrix project the range waits for a person
-instead. A commit of the lite window is held to the same rule. A
+family. Where an author was stated for its candidate, the implementer role's stands in for it, and in a
+capability-matrix project the range waits for a person instead; with nothing stated it waits in every project.
+A commit of the lite window has no grant, so it is held to the families stated for it and to the role's as they
+were recorded, in a capability-matrix project too. A
 person's review of exactly the range (`polyctl person-review --commits <range> --by <name>`, with
 the range `polyctl catchup --plan` names) holds whichever family wrote it, and `polyctl catchup` closes the
 waiver on it with no reviewer started.
