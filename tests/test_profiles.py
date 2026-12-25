@@ -37,12 +37,12 @@ def test_the_codex_profiles_run_and_review_on_the_adapters_model(project):
         assert ident == "codex" and argv[argv.index("--model") + 1] == "gpt-6.3-astra", (profile, argv)
 
 
-def test_no_shipped_file_names_a_retired_codex_model():
-    """FAB-5241: the package and the profiles page name only the Codex model in use."""
+def test_no_shipped_file_names_a_retired_model():
+    """FAB-5241, FAB-4944: the package and the profiles page name only the Codex and Gemini models in use."""
     source = Path(A.__file__).resolve().parent
     page = Path(__file__).resolve().parents[1] / "docs" / "profiles.md"
     files = [path for path in source.rglob("*") if path.is_file() and path.suffix != ".pyc"] + [page]
-    retired = (b"gpt-6-astra", b"gpt-6-luna")
+    retired = (b"gpt-6-astra", b"gpt-6-luna", b"gemini-4-argon-high")
     assert source / "adapters" / "codex.json" in files
     assert [str(path) for path in files if any(name in path.read_bytes() for name in retired)] == []
 
@@ -57,7 +57,7 @@ def test_agy_profile_with_effort(project):
         "adapter": "antigravity",
         "session": "auto",
         "name": "agy",
-        "model": "gemini-4-argon-high",
+        "model": "gemini-4-neon-high",
         "effort": "high",
     }
 
@@ -76,13 +76,13 @@ def test_every_profile_pairs_shipped_adapters_of_different_families_and_engines_
 
     expected = {
         "agy-codex": (
-            ("antigravity", "agy", "gemini-4-argon-high", "google", "full"),
+            ("antigravity", "agy", "gemini-4-neon-high", "google", "full"),
             ("codex", "gpt-6.3-astra", "openai", "partial"),
             ("claude-code", "full"),
         ),
         "codex-agy": (
             ("codex", "codex", "gpt-6.3-astra", "openai", "partial"),
-            ("antigravity", "gemini-4-argon-high", "google", "full"),
+            ("antigravity", "gemini-4-neon-high", "google", "full"),
             ("claude-code", "full"),
         ),
         "claude-codex": (

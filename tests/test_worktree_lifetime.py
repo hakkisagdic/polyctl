@@ -600,3 +600,42 @@ def test_a_commit_left_on_a_detached_head_stays_reachable(project, tmp_path, cap
 
     assert not merged.exists()
     assert _git(root, "for-each-ref", "--format=%(objectname)", "refs/polyctl/archive/detached/") == left
+
+
+@pytest.mark.parametrize("asked", ["log", "rev-list"])
+def test_a_log_of_head_git_cannot_read_keeps_the_worktree(project, tmp_path, monkeypatch, asked):
+    """Read as "no commit was left", it let the commit go with the worktree and told nobody (FAB-5768)."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(merged, "checkout", "-q", "--detach")
+    left = _commit(merged, "left")
+    _git(merged, "checkout", "-q", "merged")
+    [facts] = [fact for fact in A.worktree_facts(root, project) if fact["branch"] == "merged"]
+    real = A.run_as_group
+
+    def slow(argv, timeout, **kwargs):
+        if asked in argv[1:3]:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return real(argv, timeout, **kwargs)
+
+    monkeypatch.setattr(A, "run_as_group", slow)
+    with pytest.raises(RuntimeError, match="cannot measure git tree"):
+        A.prune_worktree(root, facts, apply=True)
+    assert _git(merged, "cat-file", "-t", left) == "commit"
+    monkeypatch.setattr(A, "run_as_group", real)
+    assert A._left_detached(root, str(merged)) == [left]
+
+
+def test_marks_git_cannot_list_keep_the_worktree(project, tmp_path, monkeypatch):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+
+    def unreadable(tree):
+        raise RuntimeError("cannot measure git tree: git failed")
+
+    monkeypatch.setattr(A, "_changes_git_hides", unreadable)
+    [facts] = [fact for fact in A.worktree_facts(root, project) if fact["branch"] == "merged"]
+    assert not facts["may_go"]
+    assert "the files git was told not to look at cannot be read" in "; ".join(facts["keep"])
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert merged.exists()

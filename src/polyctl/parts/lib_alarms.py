@@ -2591,6 +2591,14 @@ def burn_rate(root, adapter, window=72 * 3600, now=None):
     if not account:
         return None
     rows = [r for r in rows if r.get("account") == account]
+    # A plan that renewed inside the window starts `used` over: measured across it, the burn read as nothing and a
+    # plan that was running out was said to last.
+    for at in range(len(rows) - 1, 0, -1):
+        old, new = rows[at - 1], rows[at]
+        same_period = old.get("reset_at") and new.get("reset_at") and abs(new["reset_at"] - old["reset_at"]) < 3600
+        if new["used"] < old["used"] and not same_period:
+            rows = rows[at:]
+            break
     if len(rows) < 2:
         return None
     first, last = rows[0], rows[-1]

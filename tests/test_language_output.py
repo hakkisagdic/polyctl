@@ -267,7 +267,7 @@ def test_a_blocked_report_and_a_question_reach_the_phone_in_the_projects_languag
     assert blocked == BLOCKED_PHONE[chosen]
     without_precedent = [line for line in DECISION_PHONE[chosen] if "D-1 " not in line]
     assert question == "\n".join(without_precedent).replace("{id}", asked["id"])
-    assert [row[0]["callback_data"] for row in keyboard] == [f"{asked['id']}:a", f"{asked['id']}:b"]
+    assert [row[0]["callback_data"] for row in keyboard] == [telegram.button(cfg["root"], asked["id"], key) for key in "ab"]
     rec = dict(A.decisions(cfg["root"])[0], precedents=[{"project": "acme-api", "kind": "question", "id": "D-1",
                                                          "outcome": "answered: sqlite"}])
     assert cli._decision_text(rec, cfg) == "\n".join(DECISION_PHONE[chosen]).replace("{id}", asked["id"])

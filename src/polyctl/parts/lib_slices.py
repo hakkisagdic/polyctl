@@ -217,6 +217,16 @@ def worktree_list(root):
     return out
 
 
+def review_runner_alive(state):
+    """Whether the process a running review names is still there, and still the one that took the review.
+
+    A runner that was killed leaves its pid to whatever starts next, and the review read as running from then on: it
+    kept its worktree and its place for good. Where either start is not known, the pid alone decides.
+    """
+    pid, start = state.get("pid"), state.get("pid_start")
+    return _pid_alive(pid) and (start in (None, 0, "") or _process_start(pid) in (None, start))
+
+
 def reviews_in_flight(root):
     """Submitted reviews in one checkout whose runner is alive or has only just started."""
     directory = os.path.join(root, ".polyctl", "reviews")
@@ -234,7 +244,7 @@ def reviews_in_flight(root):
         except (OSError, ValueError):
             continue
         if isinstance(state, dict) and state.get("state") == "running" and (
-                _pid_alive(state.get("pid")) if state.get("pid")
+                review_runner_alive(state) if state.get("pid")
                 else time.time() - float(state.get("submitted_at") or 0) < 60):
             flying.append(state.get("id") or name[:-5])
     return flying
@@ -479,16 +489,23 @@ def _left_detached(root, tree):
     """The commits a detached HEAD of `tree` was left at and nothing reaches now.
 
     Git tells of one once, when the branch is checked out again; after that only the worktree's own log of HEAD holds it,
-    which goes with the worktree (FAB-5768). An amended or rebased commit is not one: another took its place.
+    which goes with the worktree (FAB-5768). An amended or rebased commit is not one: another took its place, and one
+    `git reset` left behind is not one either. Raises when that log cannot be read, so that nothing is removed on a guess.
     """
     try:
         log = _git_output(tree, "log", "-g", "--format=%gs", "HEAD", "--").decode(UTF8, "replace")
-    except RuntimeError:
-        return []                                       # no log is kept there, or no commit was ever made
+    except RuntimeError as exc:
+        kept = os.fsdecode(_git_output(tree, "rev-parse", "--git-path", "logs/HEAD")).rstrip("\n")
+        if not os.path.lexists(os.path.join(tree, kept)):
+            return []                                   # no commit was ever checked out there
+        raise RuntimeError(f"the worktree's own log of HEAD cannot be read, and a commit on no branch would go with it: "
+                           f"{exc}; keep the worktree and look at `git reflog` in it") from exc
     left = []
     for commit in re.findall(r"^checkout: moving from ([0-9a-f]{40}(?:[0-9a-f]{24})?) to ", log, re.M):
         # Asked in the worktree, whose own HEAD counts.
-        if commit not in left and git_text(tree, "rev-list", "--max-count=1", commit, "--not", "--all", "HEAD"):
+        # One git has deleted since is passed over; a question git does not answer stops the removal.
+        if commit not in left and _git_output(
+                tree, "rev-list", "--ignore-missing", "--max-count=1", commit, "--not", "--all", "HEAD").strip():
             left.append(commit)
     # One that another of them holds needs no ref of its own.
     return _git_output(tree, "merge-base", "--independent", *left).decode(UTF8).split() if left else []

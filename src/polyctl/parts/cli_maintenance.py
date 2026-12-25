@@ -1028,10 +1028,13 @@ def _prune_jsonl(path, cutoff, dry):
     """Drop records older than cutoff. Returns (dropped, kept, bytes_freed)."""
     if not os.path.exists(path):
         return 0, 0, 0
-    before = os.path.getsize(path)
+    with open(path, "rb") as fh:
+        whole = fh.read()
+    whole = whole[:whole.rfind(b"\n") + 1] or whole       # a line that is being written is no record yet
+    before = len(whole)
     keep = []
     dropped = 0
-    for line in open(path, errors="replace", encoding=UTF8):
+    for line in A.re.findall(r"[^\n]*\n|[^\n]+$", whole.decode(UTF8, "replace")):
         if not line.strip():
             continue
         try:
@@ -1043,7 +1046,11 @@ def _prune_jsonl(path, cutoff, dry):
         keep.append(line if line.endswith("\n") else line + "\n")
     if dropped and not dry:
         from .storage import replace_file_durably
-        replace_file_durably(path, "".join(keep).encode(UTF8))
+        # The watchdog writes on while this runs: what it added since the reading goes along.
+        with open(path, "rb") as fh:
+            fh.seek(before)
+            data = "".join(keep).encode(UTF8) + fh.read()
+        replace_file_durably(path, data)
     freed = before - sum(len(k.encode()) for k in keep) if dropped else 0
     return dropped, len(keep), max(0, freed)
 
