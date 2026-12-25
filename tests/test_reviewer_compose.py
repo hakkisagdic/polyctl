@@ -58,7 +58,7 @@ def test_polyctl_role_names_an_adapter_and_a_model_and_the_doctor_names_an_ineli
 def test_codex_reviews_in_its_read_only_sandbox_without_the_persons_config():
     """CODEX-REVIEWER: measured on codex-cli 0.160.0, its read-only sandbox read a file and refused a write and the
     network; the person's config.toml offered the model computer use, a browser and web search."""
-    route = A.compose_reviewer("codex", model="gpt-6-luna", effort="high", family="openai")
+    route = A.compose_reviewer("codex", model="gpt-6.3-astra", effort="high", family="openai")
     argv = route["argv"]
 
     assert argv[:3] == ["codex", "exec", "{prompt}"]

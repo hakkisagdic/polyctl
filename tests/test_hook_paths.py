@@ -1615,7 +1615,7 @@ def test_init_in_project_with_existing_state_keeps_every_file_and_writes_only_wh
         '  "round_budget": 4,\n'
         '  "actors": {\n'
         '    "opus": {"adapter": "claude-code", "model": "claude-opus-4-7", "session": "auto"},\n'
-        '    "gpt": {"adapter": "codex", "model": "gpt-6-luna"}\n'
+        '    "gpt": {"adapter": "codex", "model": "gpt-6.3-astra"}\n'
         '  },\n'
         '  "roles": {\n'
         '    "architect": "opus",\n'

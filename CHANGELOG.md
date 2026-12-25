@@ -16,6 +16,10 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 - A pull request has one required test check, `inis-test`, and one reading check, `inis-okuma`: a change waits until someone other than its writer has read that exact commit, unless it touches only documents or adds lines to tests, and the label `inis-beklet` holds a change back. `.github/landing/README.md` has the rules (FAB-5107).
 
+### Behaviour changes
+
+- The Codex adapter's default and review model are both `gpt-6.3-astra`: `polyctl init --profile` writes it for the Codex implementer and reviewer, and a configuration that names another model keeps it. Codex as both implementer and `--review-tier same-family` reviewer now needs `--reviewer-model` (or `--model`) to name another Codex model, since a model never reviews its own work (FAB-5241).
+
 ### Fixes
 
 - The undo of `polyctl -g projects forget` brings the row back under its recorded key and registration time; before, a project whose key had a collision suffix came back under another key and its fields were lost or written to another project (FAB-4759).
