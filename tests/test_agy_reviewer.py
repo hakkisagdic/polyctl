@@ -1,15 +1,18 @@
 """An agy reviewer runs as an agent of polyctl's whose tools only read (AGY-REVIEWER).
 
-Measured on agy 1.3.0 on 2026-10-06 and again on agy 1.4.0 and 1.4.2 on 2026-10-18. No flag leaves agy reading:
+Measured on agy 1.3.0 on 2026-10-06, on agy 1.4.0 and 1.4.2 on 2026-10-18, and on agy 1.6.1 on 2026-12-20. No flag leaves agy reading:
 `--dangerously-skip-permissions` only widens what a
 run may do, and a print run denies a write or a command only because nobody is there to ask. Run as an agent whose
 tools are view_file, grep_search, find_by_name and list_dir, it read the file it was asked to and had no tool to write
 a file or run a command; the same agent on 1.4.0 answered the marker word it had read, said a write and a `touch` were
-not permitted, and left no file behind. The person's MCP servers stay attached to every agent, Linear's writing tools among them, and
+not permitted, and left no file behind; on 1.6.1 it answered the marker word, said a write, an edit and a `touch` were
+not permitted, and left no file behind, and a print run without the agent wrote and ran commands, so the agent file is
+the only barrier. The person's MCP servers stay attached to every agent, Linear's writing tools among them, and
 a call to one was denied only because no rule in the person's settings allowed it: polyctl refuses the reviewer while those
 settings allow more than reading. Its answer is the `response` of the one JSON record it prints.
 """
 import json
+import os
 
 import pytest
 
@@ -134,12 +137,13 @@ def test_a_review_its_harness_denied_a_tool_says_so_and_is_asked_again(project, 
     assert "its harness denied it mcp" in attempt["reason"]
 
 
-@pytest.mark.parametrize("version, refused", [("1.4.0", False), ("1.4.2", False), ("1.3.0", True), ("1.1.19", True),
-                                              ("", True)])
+@pytest.mark.parametrize("version, refused", [("1.6.0", False), ("1.6.1", False), ("1.4.2", True), ("1.5.0", True),
+                                              ("1.7.0", True), ("1.3.0", True), ("1.1.19", True), ("", True)])
 def test_an_agy_reviewer_runs_only_on_the_release_its_agent_was_measured_on(version, refused):
     """AGY-REVIEWER-2: agy 1.1.19 wrote files in a print run, and the agent that holds agy to reading was measured on
-    1.4 alone; a release nobody measured may hold it to nothing, and one release is all the gate can carry, so the 1.3
-    that was measured on 2026-10-06 is refused now that the adapter names 1.4."""
+    1.6 on 2026-12-20; a release nobody measured may hold it to nothing, and one release is all the gate can carry, so
+    1.4, measured on 2026-10-18, and the 1.3 that was measured on 2026-10-06 are refused now that the adapter names
+    1.6."""
     adapter = A.load_adapter("antigravity")
     release = adapter["options"]["reviewer_agent"]["release"]
     attempt = cli._measured_release_problem(adapter, "/opt/agy", version)
@@ -152,11 +156,10 @@ def test_an_agy_reviewer_runs_only_on_the_release_its_agent_was_measured_on(vers
 
 def test_the_agy_release_the_reviewer_agent_was_measured_on_is_named():
     """The gate above only holds while the adapter names the release the agent was measured on: the agent held agy
-    1.4.0 and 1.4.2 to reading on 2026-10-18 (docs/audit/2026-10-18-agy-1-4-reviewer.md), and no other release was
-    measured with it on this machine."""
+    1.6.1 to reading on 2026-12-20 (docs/adapters.md), and no other release was measured with it on this machine."""
     agent = A.load_adapter("antigravity")["options"]["reviewer_agent"]
 
-    assert agent["release"] == "1.4"
+    assert agent["release"] == "1.6"
 
 
 def test_a_route_through_an_agy_nobody_measured_is_not_started(project, monkeypatch):
@@ -204,3 +207,103 @@ def test_a_failure_agy_names_that_is_not_passing_is_not_asked_again(project, tmp
     attempt = cli._run_reviewer(project["root"], argv, 30)
 
     assert attempt["kind"] == "nonzero-exit" and not attempt["retryable"], attempt
+
+
+def _forbid_popen(monkeypatch):
+    """Fail the test if a reviewer is started at all."""
+    calls = []
+    def refuse(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("the reviewer was started")
+    monkeypatch.setattr(cli.subprocess, "Popen", refuse)
+    return calls
+
+
+@pytest.mark.parametrize("tamper, expected", [("delete", ("missing", "not there")), ("symlink", ("link",)),
+                                              ("directory", ("regular file",)), ("empty", ("empty",))])
+def test_an_agent_file_deleted_before_launch_is_not_run(project, tmp_path, home, monkeypatch, tamper, expected):
+    """AGY-REVIEWER-3: between writing the agent and starting agy nothing may take it away, link it elsewhere,
+    turn it into a folder or empty it: agy would run a plain print run and write."""
+    argv = _harness(tmp_path, {"status": "SUCCESS", "response": "VERDICT: APPROVED"})
+    calls = _forbid_popen(monkeypatch)
+    real = cli._reviewer_agent
+
+    def tampered(folder, given):
+        out, why = real(folder, given)
+        if why is not None:
+            return out, why
+        name = out[-1].split("=", 1)[1]
+        path = os.path.join(folder, ".agents", "agents", f"{name}.md")
+        if tamper == "delete":
+            os.unlink(path)
+        elif tamper == "symlink":
+            if os.name == "nt":
+                pytest.skip("a link needs a privilege on Windows")
+            elsewhere = str(tmp_path / "elsewhere.md")
+            with open(path, encoding="utf-8") as fh:
+                content = fh.read()
+            with open(elsewhere, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            os.unlink(path)
+            os.symlink(elsewhere, path)
+        elif tamper == "directory":
+            os.unlink(path)
+            os.mkdir(path)
+        else:
+            open(path, "w", encoding="utf-8").close()
+        return out, why
+
+    monkeypatch.setattr(cli, "_reviewer_agent", tampered)
+
+    attempt = cli._run_reviewer(project["root"], argv, 30)
+
+    assert not attempt["ok"] and attempt["kind"] == "isolation-error" and not attempt["retryable"], attempt
+    assert attempt["returncode"] is None and attempt["out"] == ""
+    assert any(word in attempt["reason"] for word in expected), attempt
+    assert calls == []
+
+
+def test_a_command_without_the_agent_flag_is_not_run(project, tmp_path, home, monkeypatch):
+    """AGY-REVIEWER-3: a route whose program is agy but which starts without --agent runs as a plain print run."""
+    argv = _harness(tmp_path, {"status": "SUCCESS", "response": "VERDICT: APPROVED"})
+    monkeypatch.setattr(cli, "_reviewer_agent", lambda folder, given: (list(given), None))
+    calls = _forbid_popen(monkeypatch)
+
+    attempt = cli._run_reviewer(project["root"], argv, 30)
+
+    assert not attempt["ok"] and attempt["kind"] == "isolation-error" and not attempt["retryable"], attempt
+    assert "--agent" in attempt["reason"] and calls == []
+
+
+def test_an_agy_that_no_adapter_names_is_not_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "command_adapter", lambda argv: None)
+
+    why = cli._reviewer_agent_problem(["/opt/agy", "--print=x"], str(tmp_path))
+
+    assert why and "no shipped adapter names" in why
+
+
+def test_an_agy_review_whose_agent_cannot_be_written_is_unavailable(project, tmp_path, home, monkeypatch):
+    argv = _harness(tmp_path, {"status": "SUCCESS", "response": "VERDICT: APPROVED"})
+    calls = _forbid_popen(monkeypatch)
+    real_open = os.open
+
+    def refusing(path, *args, **kwargs):
+        if str(path).endswith(".md"):
+            raise PermissionError("the test refuses this write")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refusing)
+
+    attempt = cli._run_reviewer(project["root"], argv, 30)
+
+    assert not attempt["ok"] and attempt["kind"] == "isolation-error", attempt
+    assert "could not be written" in attempt["reason"] and calls == []
+
+
+def test_a_composed_agy_route_names_the_agent_it_wrote(tmp_path, home):
+    route = A.compose_reviewer("antigravity", model="gemini-3.1-pro-high", family="google")
+
+    argv, why = cli._reviewer_agent(str(tmp_path), route["argv"])
+
+    assert why is None and cli._reviewer_agent_problem(argv, str(tmp_path)) is None

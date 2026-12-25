@@ -1059,6 +1059,99 @@ def _reviewer_agent(fresh, argv):
     return list(argv) + [part.replace("{agent}", name) for part in agent["argv"]], None
 
 
+def _reviewer_agent_programs():
+    """Program names whose run needs the reviewer agent a shipped adapter declares.
+
+    Read from the package's adapters alone: each adapter that declares `options.reviewer_agent`, with its id, the
+    command its `send.argv[0]` runs and its `detect.binaries`, so no core module names a harness.
+    """
+    programs = set()
+    for ident, adapter in sorted(A.package_adapters().items()):
+        if not isinstance(adapter, dict):
+            continue
+        options = adapter.get("options")
+        if not isinstance(options, dict) or options.get("reviewer_agent") is None:
+            continue
+        send = adapter.get("send") if isinstance(adapter.get("send"), dict) else {}
+        argv = send.get("argv")
+        detect = adapter.get("detect") if isinstance(adapter.get("detect"), dict) else {}
+        names = [ident, *((argv[:1] if isinstance(argv, list) else [])), *(detect.get("binaries") or [])]
+        programs |= {A._program_name(name) for name in names if isinstance(name, str) and name}
+    return programs
+
+
+def _reviewer_agent_problem(argv, folder):
+    """Why argv must not start a reviewer whose agent polyctl wrote is gone or unusable, or None (AGY-REVIEWER-3).
+
+    agy 1.6.1 writes files and runs commands in a print run with no agent, so the agent file written just before the
+    launch is the only barrier: nothing between that write and the start may take it away, link it elsewhere, turn it
+    into a folder or empty it. A command agy runs without a shipped adapter naming it gets no agent at all and is
+    refused for the same reason. An adapter with no reviewer agent returns None, as one whose command is not agy.
+    """
+    adapter = A.command_adapter(argv)
+    if adapter is None:
+        program = A._program_name(argv[0]) if argv and isinstance(argv[0], str) else ""
+        if program in _reviewer_agent_programs():
+            return "the command runs a command no shipped adapter names, so no agent holds it to reading"
+        return None
+    agent = (adapter.get("options") or {}).get("reviewer_agent") if isinstance(adapter, dict) else None
+    if agent is None:
+        return None
+    if not isinstance(agent, dict):
+        return f"{adapter.get('id')}'s reviewer agent is unsound, so no agent holds the command to reading"
+    declared = agent.get("argv")
+    if not (isinstance(declared, list) and declared and isinstance(declared[0], str)
+            and declared[0].startswith("-")):
+        return f"{adapter.get('id')}'s reviewer agent declares no flag, so the command names no agent"
+    first = declared[0]
+    flag, inline = (first.split("=", 1)[0], "=" in first)
+    args = [str(arg) for arg in argv or []]
+    args = args[:args.index("--")] if "--" in args else args
+    named = [(at, arg) for at, arg in enumerate(args) if arg == flag or arg.startswith(flag + "=")]
+    if not named:
+        return f"the command lacks {flag}, which names the agent polyctl wrote, so no agent holds it to reading"
+    if len(named) != 1:
+        return f"the command names {flag} {len(named)} times, so no single agent holds it to reading"
+    at, arg = named[0]
+    if inline:
+        if not arg.startswith(flag + "="):
+            return f"the command gives {flag} without =<name>, where {adapter.get('id')} takes {flag}=<name>"
+        name = arg.split("=", 1)[1]
+    else:
+        if arg != flag:
+            return f"the command gives {flag} without <name>, where {adapter.get('id')} takes {flag} <name>"
+        following = args[at + 1] if at + 1 < len(args) else ""
+        name = following if following and not following.startswith("-") else ""
+    if not name:
+        return f"the command names {flag} with no agent, so no agent holds it to reading"
+    raw_path = agent.get("path")
+    if not isinstance(raw_path, str) or "{agent}" not in raw_path:
+        return f"{adapter.get('id')}'s reviewer agent names no file for {name}"
+    rel = raw_path.replace("{agent}", name)
+    parts = rel.replace("\\", "/").split("/")
+    if os.path.isabs(rel) or any(part == ".." for part in parts):
+        return f"{adapter.get('id')}'s agent file {rel} is outside the reviewer's directory"
+    target = os.path.join(folder, rel)
+    if os.path.islink(target):
+        return f"the agent file {rel} is a link, where polyctl wrote a regular file"
+    if not os.path.lexists(target):
+        return f"the agent file {rel} is missing, so no agent holds the reviewer to reading"
+    if not os.path.isfile(target):
+        return f"the agent file {rel} is not a regular file, so no agent holds the reviewer to reading"
+    try:
+        with open(target, "rb") as fh:
+            data = fh.read()
+    except OSError as exc:
+        return f"the agent file {rel} cannot be read ({type(exc).__name__}), so no agent holds the reviewer to reading"
+    if not data.strip():
+        return f"the agent file {rel} is empty, so no agent holds the reviewer to reading"
+    text = data.decode(UTF8, "replace")
+    declared_config = json.dumps(agent.get("config")) + str(agent.get("body") or "")
+    if "{agent}" in declared_config and name not in text:
+        return f"the agent file {rel} does not name {name}, so no agent holds the reviewer to reading"
+    return None
+
+
 def _settings_beyond_reads(spec):
     """What a person's own settings for a reviewer's harness allow beyond reading, or why they cannot be read; None
     when they allow nothing more (AGY-REVIEWER).
@@ -1158,6 +1251,11 @@ def _run_reviewer(root, argv, timeout, fallback=False, label=None, tool=None, ch
                         "retryable": False}
             after.callback(A.release_prompt, given)
             argv, stdin = given["argv"], {"stdin": given["stdin"] if given["stdin"] is not None else subprocess.DEVNULL}
+        if tool is None:
+            problem = _reviewer_agent_problem(argv, fresh)
+            if problem:
+                return {"ok": False, "out": "", "reason": problem, "returncode": None, "kind": "isolation-error",
+                        "retryable": False}
         # A review in the foreground stopped by a signal stops its reviewer too, as a detached run does: the
         # reviewer leads a session of its own and hears nothing sent to this process (REVIEWER-ORPHAN-3). A
         # signal that comes while it starts waits until polyctl holds its pid, and stops it then (REVIEWER-ORPHAN-4).
@@ -2054,6 +2152,9 @@ def _run_acp_reviewer(root, argv, adapter_id, prompt, timeout, label, fallback=F
         argv, refused = _reviewer_agent(fresh, argv)
         if refused:
             return failed("isolation-error", refused)
+        problem = _reviewer_agent_problem(argv, fresh)
+        if problem:
+            return failed("isolation-error", problem)
 
         def permission(tool_call, options):
             # A read or a search of the folder this review runs in, and nothing else; one refused for where it would
@@ -2068,6 +2169,9 @@ def _run_acp_reviewer(root, argv, adapter_id, prompt, timeout, label, fallback=F
 
         started = time.monotonic()
         deadline = started + float(timeout)
+        problem = _reviewer_agent_problem(argv, fresh)
+        if problem:
+            return failed("isolation-error", problem)
         from . import features as F
         hold_job = sys.platform == "win32" and F.enabled(dict(A.load_config(root), root=root), "windows_job")
         handlers_back = _stop_on_signals(held=True)         # as a spawned reviewer is (REVIEWER-ORPHAN-3, -4)
