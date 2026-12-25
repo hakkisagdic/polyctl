@@ -1,6 +1,6 @@
 {
   "about": "The prices `polyctl cost --usd` estimates a US-dollar cost from (USD-COST). Each is a vendor's published list price in US dollars for `per_tokens` tokens of one kind `kinds` names. `version` counts the changes to this table; each vendor says when its prices were read (`as_of`), where (`source`) and what they do not cover (`scope`). A model or a kind of token this table does not price is unknown to polyctl, never zero, and a model served free is priced only by an entry that lists it at zero. `ids` are the other ids a model is written as, such as a dated snapshot. docs/telemetry.md says how to update it.",
-  "version": 1,
+  "version": 2,
   "currency": "USD",
   "per_tokens": 1000000,
   "kinds": {
@@ -12,14 +12,17 @@
   },
   "vendors": {
     "anthropic": {
-      "as_of": "2026-09-26",
+      "as_of": "2026-12-25",
       "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "scope": "Claude API list prices at standard speed with global routing. Not covered: fast mode, the Batch API, US-only inference, Amazon Bedrock and Google Cloud, server tools billed per request such as web search, and negotiated discounts.",
+      "scope": "Claude API list prices at standard speed with global routing. Not covered: fast mode, the Batch API, US-only inference, Amazon Bedrock and Google Cloud, server tools billed per request such as web search, and negotiated discounts. Claude Haiku 5.5 is left out: a request whose prompt is over 100,000 tokens pays more, and this table holds one price for a kind.",
       "models": {
+        "claude-fable-5-2": {"input": 8, "cache_write_5m": 10, "cache_write_1h": 16, "cache_read": 0.2, "output": 40},
+        "claude-mythos-5-2": {"input": 8, "cache_write_5m": 10, "cache_write_1h": 16, "cache_read": 0.2, "output": 40},
         "claude-fable-5-1": {"input": 10, "cache_write_5m": 12.5, "cache_write_1h": 20, "cache_read": 0.25, "output": 50},
         "claude-mythos-5-1": {"input": 10, "cache_write_5m": 12.5, "cache_write_1h": 20, "cache_read": 0.25, "output": 50},
         "claude-fable-5": {"input": 10, "cache_write_5m": 12.5, "cache_write_1h": 20, "cache_read": 1, "output": 50},
         "claude-mythos-5": {"input": 10, "cache_write_5m": 12.5, "cache_write_1h": 20, "cache_read": 1, "output": 50},
+        "claude-opus-5-6": {"input": 4, "cache_write_5m": 5, "cache_write_1h": 8, "cache_read": 0.2, "output": 20},
         "claude-opus-5-5": {"input": 4, "cache_write_5m": 5, "cache_write_1h": 8, "cache_read": 0.2, "output": 20},
         "claude-opus-5": {"input": 5, "cache_write_5m": 6.25, "cache_write_1h": 10, "cache_read": 0.5, "output": 25},
         "claude-opus-4-8": {"input": 5, "cache_write_5m": 6.25, "cache_write_1h": 10, "cache_read": 0.5, "output": 25},
@@ -31,6 +34,8 @@
                             "ids": ["claude-opus-4-1-20250805"]},
         "claude-opus-4-0": {"input": 15, "cache_write_5m": 18.75, "cache_write_1h": 30, "cache_read": 1.5, "output": 75,
                             "ids": ["claude-opus-4-20250514"]},
+        "claude-sonnet-5-6": {"input": 2, "cache_write_5m": 2.5, "cache_write_1h": 4, "cache_read": 0.1, "output": 10},
+        "claude-sonnet-5-5": {"input": 2, "cache_write_5m": 2.5, "cache_write_1h": 4, "cache_read": 0.1, "output": 10},
         "claude-sonnet-5": {"input": 2, "cache_write_5m": 2.5, "cache_write_1h": 4, "cache_read": 0.2, "output": 10},
         "claude-sonnet-4-6": {"input": 3, "cache_write_5m": 3.75, "cache_write_1h": 6, "cache_read": 0.3, "output": 15},
         "claude-sonnet-4-5": {"input": 3, "cache_write_5m": 3.75, "cache_write_1h": 6, "cache_read": 0.3, "output": 15,
@@ -40,7 +45,19 @@
         "claude-haiku-4-5": {"input": 1, "cache_write_5m": 1.25, "cache_write_1h": 2, "cache_read": 0.1, "output": 5,
                              "ids": ["claude-haiku-4-5-20251001"]},
         "claude-3-5-haiku-20241022": {"input": 0.8, "cache_write_5m": 1, "cache_write_1h": 1.6, "cache_read": 0.08,
-                                      "output": 4}
+                                      "output": 4, "note": "read on 2026-09-26; the page no longer lists it on 2026-12-25"}
+      }
+    },
+    "google": {
+      "as_of": "2026-12-25",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "scope": "Gemini Developer API list prices of the paid tier at the Standard rate, with implicit caching. Not covered: the free tier, the Batch API and other service tiers, the hourly storage of an explicit cache, grounding, and Google Cloud. The page says cache writes on Gemini 4 models are charged from 2027-01-12. Left out: models priced by prompt length or by the kind of input, and Gemini 3.6 and 3.8 Flash, whose prices double on 2027-01-01.",
+      "models": {
+        "gemini-4-carbon": {"input": 4, "cache_read": 0.2, "output": 20},
+        "gemini-4-neon": {"input": 3, "cache_read": 0.15, "output": 15},
+        "gemini-helium": {"input": 1.5, "cache_read": 0.075, "output": 7.5},
+        "gemini-4-hydrogen": {"input": 1.5, "cache_read": 0.075, "output": 7.5},
+        "gemini-3.5-flash-lite": {"input": 0.3, "cache_read": 0.03, "output": 2.5}
       }
     }
   }

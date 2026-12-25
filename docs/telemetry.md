@@ -194,6 +194,10 @@ says why; polyctl never reads the cost a harness writes into its own records, su
 provider that bills elsewhere. An implementer billed in credits gets no dollar figure at all: a
 credit's price in dollars is its plan's, and no table here holds one.
 
+**What the table leaves out.** It holds one price for a kind of a model, so a model whose price
+depends on the length of the prompt, the hour or the kind of input is not in it and reads `unknown`: on
+2026-12-25 Claude Haiku 5.5, OpenAI's GPT-6 models and DeepSeek's.
+
 **Updating the table.** Prices change, and the table does not follow them by itself:
 
 1. Read the vendor's pricing page, the one its `source` names.
