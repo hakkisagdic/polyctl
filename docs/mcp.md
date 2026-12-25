@@ -395,7 +395,10 @@ credential is registered in `~/.polyctl/a2a-agents.json` with its URL and header
 project's file may name it too. What an agent answers is its own text: a credential the
 bridge sent, should an agent echo it in an error, a task or its card, is answered as
 `[credential]`, to the model and in the notice the bridge records - as it was sent, a URL's
-user, password and query values among them, since an agent's URL is answered by its origin
+user, password and query values among them, as written and percent-decoded, and a part of its
+path or fragment that reads as a token (a UUID, or a long run of mixed letters and digits, never a
+name such as `v1` or `support-agent`; one of small letters alone cannot be told from a word, so send
+such a credential in a header), since an agent's URL is answered by its origin
 alone, scheme, host and port - and each of
 its parts, the token after `Bearer` and each value of a `Cookie`. An agent the person gave a
 credential to can still pass it on encoded; that agent is trusted with it, as the threat

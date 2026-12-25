@@ -42,6 +42,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ### Fixes
 
+- The A2A bridge hides a credential in any part of an agent's URL when an answer echoes it: a part of the path or the fragment that reads as a token, and the user, password and query values both as written and percent-decoded. Only the user, the password as written and the decoded query values were hidden ([mcp](docs/mcp.md)) (FAB-851).
 - On macOS `polyctl watchdog uninstall` and `polyctl telegram uninstall` check with launchd that each job is gone, and `install` that each one was loaded, the second (doctor) job and the poller included. They printed `removed` and `installed` whatever `launchctl` did; a job left or not loaded is named now, and the exit is 1 (FAB-851).
 - A project, program or log path holding `&` or `<` no longer breaks the launchd files polyctl writes on macOS (FAB-851).
 - A slice's spend (`slice_budget_spend`) is read from every session the implementer held in the run. Only the current session's transcript was read, so a slice that went on in a new session, or on another harness, could spend past its budget unseen. `~/.polyctl/held-sessions-<project>.jsonl` records each change of session; an earlier session that cannot be read, or that spent in another unit, parks the slice and says so. A slice an older polyctl started is parked too when the first session on record began after it ([watchdog](docs/watchdog.md#a-slice-past-its-budget)) (FAB-851).
