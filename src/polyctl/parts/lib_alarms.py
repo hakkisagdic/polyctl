@@ -1989,9 +1989,9 @@ def lite_window(root, start_head=None, cfg=None):
     except Exception:
         grants = None
     try:
-        statements = author_statements(root)
-    except Exception:
-        statements = []
+        statements, unread = author_statements(root), None
+    except Exception as exc:
+        statements, unread = [], str(exc) or type(exc).__name__
     commits = []
     for raw in out.split(b"\0"):
         if not raw.strip():
@@ -2020,6 +2020,8 @@ def lite_window(root, start_head=None, cfg=None):
         }
         item["author_family"] = commit_author_family(root, cfg, item, grants)
         item["claimed"] = committed_claim(statements, item)
+        if unread:
+            item["claims_unread"] = unread                      # who is said to have written it is unknown, not nobody
         commits.append(item)
     return commits
 

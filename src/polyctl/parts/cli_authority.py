@@ -897,6 +897,7 @@ def _commit_ok_coordination(cfg, args, candidate):
         flag
         for flag, given in (
             ("--review", getattr(args, "review", None) is not None),
+            ("--author", bool(getattr(args, "authors", None))),
             ("--verify", bool(getattr(args, "verify", False))),
             ("-p/--profile", getattr(args, "profile", None) is not None),
         )
@@ -1074,6 +1075,11 @@ def _cmd_commit_ok_bare(cfg, args):
     except ValueError as exc:
         print(f"REFUSED: {exc}")
         return 1
+    if getattr(args, "authors", None):
+        refused = _state_authors_given(cfg, args.authors, candidate)[1]
+        if refused:
+            print(f"{C['red']}{C['b']}REFUSED{C['reset']}\n  {C['red']}·{C['reset']} {A.shown_text(refused)}")
+            return 1
     try:
         # Who wrote these bytes, as stated for them, never the implementer role (FAB-4945).
         authorship = _candidate_authorship(cfg, candidate)

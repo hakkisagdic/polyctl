@@ -329,6 +329,10 @@ CHOICES = {
 # force until a person's record says the same.
 RECORDED = ("review.same_family", "review.unstated_author", "mode")
 
+# What a setting counts as where its value is none it takes. The others fall to their default; one that refuses must not
+# be opened by a misspelt word: `"Refuse"` read as `warn` (FAB-4945).
+UNREADABLE = {"review.unstated_author": "refuse"}
+
 _MISSING = object()
 
 
@@ -444,6 +448,8 @@ def resolve(cfg, key):
             return (list(value) if isinstance(value, list) else value), source, problem
         problem = problem or (f"{key} is set to {value!r} in the {source} settings, which is not "
                               f"{expected(key)}")
+        if key in UNREADABLE:
+            return UNREADABLE[key], source, problem
     return default(key), "default", problem
 
 

@@ -222,7 +222,8 @@ opts a new project in.
 `review.unstated_author` is recorded in the same way, and only loosening it waits for the record:
 `refuse` is in force as soon as the file reads it, it stays in force after the file is edited until a person
 records `polyctl config set review.unstated_author warn --by <name>`, and once the default is `refuse` a `warn`
-no person recorded is not in force.
+no person recorded is not in force. A value it does not take, such as `Refuse` or `true`, counts as `refuse`, and
+`polyctl doctor` names it.
 
 `mode` (`full` or `lite`) is a project setting recorded in the same way, switched with `polyctl mode`
 (`polyctl config set` and `unset` refuse `mode` and name `polyctl mode lite --by <name>` / `polyctl mode full`).

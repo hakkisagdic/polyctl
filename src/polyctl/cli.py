@@ -648,6 +648,9 @@ def build_parser(root=None, prog=None):
     ck.add_argument("--verify", action="store_true", help="run the quick gates first when the verification is stale")
     ck.add_argument("-p", "--profile", help="gate profile for --verify (default quick)")
     ck.add_argument("--review", help="grant only if the staged tree is the tree this submitted review pinned")
+    ck.add_argument("--author", dest="authors", action="append", metavar="FAMILY[,model=MODEL][,tool=ADAPTER]",
+                    help="who wrote the staged candidate, stated and recorded as polyctl review --author does, before the "
+                         "review and the waiver are judged against it")
     ck.add_argument("--by", help="person authorising a coordination-only commit (never an agent)")
     ck.add_argument("--ask", action="store_true",
                     help="with --by: show the coordination candidate and ask at this terminal before granting")

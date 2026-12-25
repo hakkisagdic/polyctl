@@ -61,9 +61,10 @@ def parse_author(cfg, text):
     family, tool = str(fields.get("family") or "").lower(), fields.get("tool")
     if family == AUTHOR_PERSON:
         by = agent_harness_env() or (f"POLYCTL_ROLE={invoking_role()}" if invoking_role() else None)
-        if by or len(fields) > 1:
+        alone = _login_and_terminal()[1]
+        if by or len(fields) > 1 or not alone:
             raise ValueError(f"{AUTHOR_PERSON} is stated alone, by a person in their own terminal, for work no model wrote"
-                             + (f"; {by} is set here" if by else ""))
+                             + (f"; {by} is set here" if by else "" if alone else "; no terminal is attached here"))
         return {"family": AUTHOR_PERSON}
     if tool:
         if not load_adapter(tool, cfg.get("root")):
@@ -72,6 +73,7 @@ def parse_author(cfg, text):
         if not family:
             raise ValueError(f"tool={tool} names no family: {why}")
     known = known_families(cfg)
+    family = family if family in known else tiers.family_name(family)       # `gemini` where only `google` is declared
     if family not in known:
         raise ValueError(f"{family or 'no family'!r} is no model family polyctl knows here, and an unknown one would make "
                          f"every reviewer another family; it knows {', '.join(sorted(known))}. The architect or a person "
@@ -97,8 +99,8 @@ def author_statements(root):
     return [row for row in read_chained_jsonl(author_ledger_path(root), AUTHOR_CHAIN) if isinstance(row, dict)]
 
 
-def state_authors(root, cfg, candidate, authors):
-    """Record who is said to have written exactly this candidate, and who says so."""
+def state_authors(root, cfg, candidate, authors, implementer=None):
+    """Record who is said to have written exactly this candidate, who says so, and who held the implementer role then."""
     from .storage import append_chained_jsonl
     user, interactive = _login_and_terminal()
     said = grant_author(cfg)
@@ -106,7 +108,8 @@ def state_authors(root, cfg, candidate, authors):
         "at": int(time.time()), "candidate": candidate["digest"], "index_tree": candidate["index_tree"],
         "head": candidate["head"], "authors": authors,
         "stated_by": {"role": said["role"], "actor": said["actor"], "user": user, "interactive": interactive,
-                      "harness": agent_harness_env()}}), AUTHOR_CHAIN)
+                      "harness": agent_harness_env(),
+                      **({"implementer": implementer} if implementer is not None else {})}}), AUTHOR_CHAIN)
 
 
 def stated_authors(statements, digest):
@@ -123,7 +126,7 @@ def stated_authors(statements, digest):
 def authorship_families(authorship):
     """The families an authorship record states, sorted; none where no author was stated or recorded."""
     authors = authorship.get("authors") if isinstance(authorship, dict) else None
-    return sorted({str(author["family"]).strip().lower() for author in _every_author(authors or [])})
+    return sorted({tiers.family_name(author["family"]) for author in _every_author(authors or [])})
 
 
 def committed_claim(statements, commit):

@@ -16,6 +16,7 @@ UTF8 = "utf-8"    # every text file polyctl writes or reads; Windows would other
 HOME = os.path.expanduser("~")
 from . import settings  # noqa: E402  (reads HOME through this module, lazily)
 from . import language  # noqa: E402  (what polyctl writes into a project, in its language; what it reads, in any)
+from . import tiers  # noqa: E402  (which tier a reviewer stands in, and the names of a family)
 # Adapters ship with the package, but the documented install is still a git
 # clone plus an alias — both have to resolve. Look beside this module first, then
 # at the repository root, so neither path depends on the other existing.
@@ -1428,3 +1429,6 @@ _part("lib_events", globals())
 _part("lib_evidence", globals())
 _part("lib_next", globals())
 _part("lib_authors", globals())
+
+# The other names of a model family, where tiers compares families (FAB-4945).
+tiers.family_aliases = family_aliases
