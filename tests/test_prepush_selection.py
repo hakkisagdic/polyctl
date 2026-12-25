@@ -305,6 +305,29 @@ def test_a_private_scan_that_cannot_run_refuses_the_push(tmp_path, broken):
     assert output.endswith("; push refused\n") and not calls.exists()
 
 
+def test_a_private_scan_with_arguments_is_refused_and_told_where_they_go(tmp_path):
+    """FAB-2068: the value is one path, so `scan --strict` named no program and every push stopped with no reason."""
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+    _, program = _scan(tmp_path, root)
+    _git(root, "config", "hooks.privateScan", f"{program} --strict")
+
+    code, output = _push(root, fake_bin, f"refs/heads/main {'a' * 40} refs/heads/main {base}\n")
+
+    assert code == 1 and not calls.exists()
+    assert output == (f"pre-push: hooks.privateScan names no program that can run: {program} --strict; it is read as one "
+                      "path with no arguments, so put those in a script it names; push refused\n")
+
+
+def test_a_private_scan_git_cannot_read_refuses_the_push(tmp_path):
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+    _git(root, "config", "hooks.privateScan", "~no-such-user-of-this-machine/scan")
+
+    code, output = _push(root, fake_bin, f"refs/heads/main {'a' * 40} refs/heads/main {base}\n")
+
+    assert code == 1 and output.endswith("pre-push: git cannot read hooks.privateScan; push refused\n")
+    assert not calls.exists()
+
+
 def test_git_itself_stops_the_push_the_private_scan_refuses(tmp_path):
     root, _, fake_bin, _ = _hook_repo(tmp_path)
     remote = tmp_path / "remote.git"

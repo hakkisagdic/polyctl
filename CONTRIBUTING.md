@@ -39,7 +39,8 @@ A push that only deletes refs runs no tests.
 Before any of that, the hook runs the program `git config hooks.privateScan` names, if the
 key is set, with the arguments and the standard input git gave the hook. `core.hooksPath`
 points at this repository's hooks, so a pre-push check your machine runs for every
-repository does not run here by itself; that key is how to keep it. The push stops when the
+repository does not run here by itself; that key is how to keep it. The key is the path of one
+program and nothing else: arguments of your own go into a script it names. The push stops when the
 program exits other than 0, and when the key names no file that can be executed. Without
 the key nothing changes.
 
