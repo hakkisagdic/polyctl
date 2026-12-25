@@ -2873,7 +2873,8 @@ def _author_families(author):
     author = author if isinstance(author, dict) else {}
     stated = author.get("stated") if isinstance(author.get("stated"), dict) else {}
     named = [author.get("family"), stated.get("family")] + ([] if stated.get("family") else [author.get("guess")])
-    return sorted({str(value).strip().lower() for value in named if str(value or "").strip()}
+    from . import tiers as T
+    return sorted({T.family_name(value) for value in named if T.family_name(value)}
                   | set(A.authorship_families(author.get("claimed"))))
 
 
@@ -2992,7 +2993,7 @@ def _resolve_matrix(cfg, authorship=None, **kwargs):
     none starts (ROUTE-ARGV).
     """
     resolution = M.resolve(cfg, same_family=_same_family_opt_in(cfg) is not None, stated=_stated(authorship),
-                           person_stated=_person_stated(authorship), **kwargs)
+                           implementers=_implementers_held(cfg, authorship), **kwargs)
     held = (cfg.get("_unseen") or {}).get("reviewer") if isinstance(cfg.get("_unseen"), dict) else None
     if held:
         for route in resolution.get("reviewers") or []:
@@ -3013,8 +3014,8 @@ def _review_decision(cfg, route, sessions=None, author=None, authorship=None):
     gathered here: session, family, model, engine. Which tier that makes is decided by
     tiers.tier alone, and a refusal reads as it always did. A route never stands in the
     person tier: only `polyctl person-review` records one. A staged candidate whose author was
-    stated (`authorship`) is held to that author and not to the implementer role's family; the
-    implementer itself reviews it only once a person made the statement (FAB-4945).
+    stated (`authorship`) is held to that author, and to the implementer role as well until a person
+    made the statement (FAB-4945).
     """
     from . import tiers as T
     if not isinstance(route, dict):
@@ -3030,20 +3031,24 @@ def _review_decision(cfg, route, sessions=None, author=None, authorship=None):
                 "engine": A._program_name(argv[0]) if argv and isinstance(argv[0], str) else None,
                 "actor": route.get("actor")}
     impl = cfg.get("implementer") or {}
-    implementer = {"known": bool(impl), "family": _stated_family(impl),
-                   "declared": A.declared_family(impl)[0] if impl else None, "model": _route_model(impl),
-                   "engines": sorted(_implementer_engines(cfg)), "actor": impl.get("actor")}
     if author is not None:
         # A waived range is held to the family that wrote it, and no opt-in reaches it (#65).
         subject, same_family = {"range": True, "families": _author_families(author)}, False
     elif _stated(authorship):
         subject = {"stated": _stated(authorship), "families": A.authorship_families(authorship),
-                   "implementer": implementer if impl and not _person_stated(authorship) else None}
+                   "implementers": _implementers_held(cfg, authorship)}
         same_family = _same_family_opt_in(cfg) is not None
     else:
-        subject, same_family = implementer, _same_family_opt_in(cfg) is not None
+        subject, same_family = dict(_implementer_facts(cfg), known=bool(impl)), _same_family_opt_in(cfg) is not None
     tier, code = T.tier(reviewer, subject, same_family=same_family)
     return tier, code, _tier_refusal_text(code, reviewer, subject, why)
+
+
+def _implementer_facts(cfg):
+    """What the implementer role says of itself, by the keys tiers.tier reads."""
+    impl = cfg.get("implementer") or {}
+    return {"family": _stated_family(impl), "declared": A.declared_family(impl)[0] if impl else None,
+            "model": _route_model(impl), "engines": sorted(_implementer_engines(cfg)), "actor": impl.get("actor")}
 
 
 def _tier_refusal_text(code, reviewer, subject, why=None):
@@ -3062,11 +3067,13 @@ def _tier_refusal_text(code, reviewer, subject, why=None):
         "unnamed-family": f"{why}, so it cannot be shown to differ from the author's "
                           f"({', '.join(subject.get('families') or ())})",
         "author-family": f"it declares the author's model family ({reviewer.get('declared')})",
-        "implementer": "it is the configured implementer, the same actor or the same model, and no person stated that "
-                       "another wrote the candidate: a person does, with polyctl review --author in their own terminal",
-        "family": f"it declares the implementer's model family ({reviewer.get('family')})",
+        "implementer": "it is the configured implementer, the same actor",
+        "implementer-unnamed": "the implementer role and its adapter name no one model family, so it cannot be shown to "
+                               "differ from the implementer's: write `family` in the implementer block",
+        "family": f"it declares the implementer's model family ({reviewer.get('family') or reviewer.get('declared')})",
         "engine": f"it runs the implementer's own engine ({reviewer.get('engine')})",
     }.get(base, base)
+    role = next(iter(subject.get("implementers") or ()), subject)
     more = {
         "model-unnamed": "and its model or the author's is not named, so it cannot be shown to be another model of that "
                          "family",
@@ -3074,11 +3081,15 @@ def _tier_refusal_text(code, reviewer, subject, why=None):
     }.get(detail) if base == "author-family" else {
         "families": "and the two do not declare one model family, so it cannot be shown to be another model "
                     "of the implementer's family",
-        "model-unnamed": f"and {'the implementer' if not subject.get('model') else 'it'} names no model, so it "
+        "model-unnamed": f"and {'the implementer' if not role.get('model') else 'it'} names no model, so it "
                          "cannot be shown to be another model of that family",
         "model": f"and it runs the implementer's own model ({reviewer.get('model')})",
     }.get(detail)
-    return f"{text}, {more}" if more else text
+    text = f"{text}, {more}" if more else text
+    if subject.get("implementers") and base in ("implementer", "implementer-unnamed", "family", "engine"):
+        text += (", and no person stated that another wrote the candidate: a person does, with polyctl review --author in "
+                 "their own terminal")
+    return text
 
 
 def _tier_refusal(refused, author=None):
@@ -3159,7 +3170,8 @@ def _families_then(evidence, name):
     said = [recorded.get("family")] if recorded.get("id") == name else []
     said += [section.get("family") for section in evidence.get("sections") or []
              if isinstance(section, dict) and section.get("route") == name]
-    return {str(family).strip().lower() for family in said if family}
+    from . import tiers as T
+    return {T.family_name(family) for family in said if family}
 
 
 def _reviewer_group(suspended=False):
@@ -5194,7 +5206,8 @@ def _cmd_review_bare(cfg, args):
         primary = cfg.get("reviewer") or {}
         evidence["reviewer"] = {
             "id": rv.get("id") or reviewer_executable,
-            "family": rv.get("family"),
+            # As it declares it now, its adapter's word included: the configuration can name another one later.
+            "family": A.declared_family(rv)[0] or rv.get("family"),
             "fallback": fallback_used,
         }
         if _tool_route(rv):

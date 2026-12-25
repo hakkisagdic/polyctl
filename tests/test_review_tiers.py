@@ -306,7 +306,8 @@ def test_withdrawing_same_family_opt_in_refuses_the_still_staged_review(project,
 def test_a_reviewer_of_another_family_than_the_stated_author_grants_with_no_label(project, monkeypatch, capsys):
     root = project["root"]
     _repo_with_change(root)
-    cfg = dict(project, reviewer={"id": "r1", "family": "x", "argv": _fake(*APPROVED)})
+    cfg = dict(project, implementer=dict(project["implementer"], family="writer"),
+               reviewer={"id": "r1", "family": "x", "argv": _fake(*APPROVED)})
 
     assert cli._review_tier(cfg, cfg["reviewer"]) == (T.INDEPENDENT, None)
     assert cli.cmd_review(cfg, _args(authors=["openai"])) == 0

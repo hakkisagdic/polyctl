@@ -47,7 +47,7 @@ def reviewers(project, tmp_path):
 
 
 def _chain(project, primary, *fallbacks):
-    return dict(project, reviewer=dict(primary, fallbacks=list(fallbacks)))
+    return dict(project, implementer=dict(project["implementer"], family="writer"), reviewer=dict(primary, fallbacks=list(fallbacks)))
 
 
 def _polyctl(cfg, *words):

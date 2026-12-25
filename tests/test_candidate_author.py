@@ -82,10 +82,12 @@ def test_the_authors_family_does_not_review_it_whatever_the_role_says_and_the_ne
     assert code == 0 and "author deepseek,model=v4,tool=opencode (stated, not proven)" in out and "warning" not in out
 
 
-def test_the_roles_family_may_review_what_another_family_wrote(project, tmp_path, monkeypatch, capsys):
+def test_the_roles_family_may_review_what_a_person_says_another_family_wrote(project, tmp_path, monkeypatch, capsys):
     _repo_with_change(project["root"])
     cfg, (qwen,) = _reviewers(project, tmp_path, "qwen")
-    assert _review(cfg)[0] == 2 and not qwen.exists()                  # with no author stated the role is the guess
+    assert _review(cfg)[0] == 2                                        # with no author stated the role is the guess
+    assert _review(cfg, "anthropic")[0] == 2 and not qwen.exists()     # and an agent's word does not take it away
+    _a_person_at_a_terminal(monkeypatch)
     assert _review(cfg, "anthropic")[0] == 0 and qwen.exists()
     assert _commit_ok(cfg, monkeypatch, capsys)[0] == 0
 
@@ -250,7 +252,8 @@ def test_a_matrix_review_answered_in_part_by_the_authors_family_grants_nothing(p
 def test_a_reviewer_configured_with_no_id_is_known_again_by_its_program(project, tmp_path, monkeypatch, capsys):
     root = project["root"]
     _repo_with_change(root)
-    cfg = _write(root, dict(project, reviewer={"family": "openai", "argv": _marking(tmp_path / "ran", *APPROVED)}))
+    cfg = _write(root, dict(project, implementer={"adapter": "kiro", "family": "qwen"},
+                            reviewer={"family": "openai", "argv": _marking(tmp_path / "ran", *APPROVED)}))
     assert _review(cfg, "google")[0] == 0 and _commit_ok(cfg, monkeypatch, capsys)[0] == 0
     # Two of one program are told apart by nothing, so neither is taken for the one that answered.
     cfg["reviewer"]["fallbacks"] = [dict(cfg["reviewer"], family="google")]
@@ -279,7 +282,9 @@ def test_no_agents_statement_lets_the_implementer_review_and_a_persons_does(
 
     monkeypatch.setenv("POLYCTL_ROLE", "implementer")
     assert _review(cfg, "openai")[0] == 2 and _rows(root) == []
-    assert "it is the configured implementer, the same actor or the same model, and no person stated" in _plain(capsys)
+    out = _plain(capsys)
+    assert ("it is the configured implementer, the same actor, and" if "actor" in reviewer
+            else "it declares the implementer's model family (qwen), and") + " no person stated that another wrote" in out
     monkeypatch.delenv("POLYCTL_ROLE")
     assert _review(cfg, "openai")[0] == 2                               # no terminal: not shown to be a person's either
 
@@ -289,16 +294,91 @@ def test_no_agents_statement_lets_the_implementer_review_and_a_persons_does(
     assert code == 0 and "contradiction the author stated, openai, does not include qwen" in out
 
 
-def test_a_matrix_keeps_the_implementers_model_out_until_a_person_states_the_author(project):
+# ---- a false statement never opens what silence keeps closed ---------------------------------------------------
+
+@pytest.mark.parametrize("implementer, reviewer", [
+    ({"family": "anthropic", "model": "opus"}, {"family": "anthropic", "model": "claude-opus-5-5"}),          # an alias
+    ({"family": "deepseek", "model": "deepseek/deepseek-v4"}, {"family": "deepseek", "model": "deepseek-v4"}),  # its provider
+    ({"family": "qwen", "model": "coder"}, {"family": "qwen"}),                      # a wrapper that names no model
+    ({"family": "qwen"}, {"family": "qwen"}),
+    ({"model": "coder"}, {"family": "qwen", "model": "coder"}),                      # the role names no family
+    ({"model": "opus"}, {"family": "anthropic", "model": "claude-opus-5-5"}),
+    ({"adapter": "claude-code", "model": "opus"}, {"family": "anthropic", "model": "claude-opus-5-5"}),        # its adapter does
+    ({"family": "gemini"}, {"family": "google"}),                                    # one family under two names
+])
+def test_an_agents_statement_lets_in_nobody_that_the_implementer_role_keeps_out(
+        project, tmp_path, monkeypatch, capsys, implementer, reviewer):
+    root, ran = project["root"], tmp_path / "ran"
+    _repo_with_change(root)
+    cfg = _write(root, dict(project, implementer=dict({"adapter": "kiro", "session": "s-17"}, **implementer),
+                            reviewer=dict({"id": "r1", "argv": _marking(ran, *APPROVED)}, **reviewer)))
+    monkeypatch.setenv("POLYCTL_ROLE", "implementer")
+
+    assert _review(cfg, "openai")[0] == 2 and not ran.exists() and _rows(root) == []
+
+    out = _plain(capsys)
+    assert "polyctl review --author in their own terminal" in out and "another model family" not in out.split("Ways forward")[0]
+    # A person who says so is believed, as the only one who can know: at a terminal, with no agent and no role behind them.
+    monkeypatch.delenv("POLYCTL_ROLE")
+    _a_person_at_a_terminal(monkeypatch)
+    assert _review(cfg, "openai")[0] == 0 and ran.exists()
+    assert _commit_ok(cfg, monkeypatch, capsys)[0] == 0
+
+
+def test_the_role_that_counts_is_the_one_held_when_the_statement_was_made(project, tmp_path, monkeypatch, capsys):
+    root = project["root"]
+    _repo_with_change(root)
+    cfg, (qwen,) = _reviewers(project, tmp_path, "qwen")
+    assert _review(cfg, "openai")[0] == 2
+    moved = _write(root, dict(cfg, implementer={"adapter": "kiro", "session": "s2", "family": "google"}))
+    assert _review(moved)[0] == 2 and not qwen.exists()                 # moving the role on lets its old family in no more
+    assert "it declares the implementer's model family (qwen)" in _plain(capsys)
+
+
+def test_a_role_whose_family_nobody_can_name_lets_nobody_review_on_an_agents_word(project, tmp_path, monkeypatch, capsys):
+    root = project["root"]
+    _repo_with_change(root)
+    cfg, (openai,) = _reviewers(project, tmp_path, "openai")
+    unnamed = _write(root, dict(cfg, implementer={"adapter": "kiro"}))
+    assert _review(unnamed, "google")[0] == 2 and not openai.exists()
+    assert "write `family` in the implementer block" in _plain(capsys)
+
+
+def test_with_nobody_in_the_implementer_role_the_statement_stands_alone(project, tmp_path):
+    root = project["root"]
+    _repo_with_change(root)
+    cfg, (openai,) = _reviewers(project, tmp_path, "openai")
+    nobody = _write(root, {key: value for key, value in cfg.items() if key != "implementer"})
+    assert _review(nobody, "google")[0] == 0 and openai.exists()
+    assert _rows(root)[-1]["tier"] == T.INDEPENDENT
+
+
+@pytest.mark.parametrize("one, other, same", [
+    ("opus", "claude-opus-5-5", True), ("Opus", "opus", True), ("openrouter/deepseek/deepseek-v4", "deepseek-v4", True),
+    ("deepseek-v4", "deepseek-v4-lite", False), ("gpt-6.3", "gpt-6.3-astra", False), ("opus", "claude-sonnet-5", False),
+    ("model-a", "model-b", False),
+])
+def test_one_model_written_two_ways_is_no_second_model(one, other, same):
+    for reviewer, author in ((one, other), (other, one)):
+        route = {"family": "f", "declared": "f", "model": reviewer}
+        role = {"known": True, "family": "f", "declared": "f", "model": author}
+        for subject in (role, {"stated": [{"family": "f", "model": author}]}, {"stated": [{"family": "x"}], "implementers": [role]}):
+            tier, refused = T.tier(route, subject, same_family=True)
+            assert (tier, bool(refused)) == ((None, True) if same else (T.SAME_FAMILY, False)), (subject, refused)
+
+
+def test_a_matrix_keeps_the_implementers_family_out_until_a_person_states_the_author(project):
     cfg = _strict_config(project, primary_family="writer-family")
-    cfg["capability_matrix"]["models"]["model.primary"]["argument"] = "writer-runtime-v1"
     stated = [{"family": "openai"}]
-    primary, fallback = M.resolve(cfg, stated=stated)["reviewers"]
-    assert not primary["eligible"] and "no person stated" in primary["ineligible_reason"] and fallback["eligible"]
-    assert M.resolve(cfg, stated=stated, person_stated=True)["reviewers"][0]["tier"] == T.INDEPENDENT
-    # Another model of its family is not the implementer, whoever stated the author.
-    cfg["capability_matrix"]["models"]["model.primary"]["argument"] = "writer-runtime-v2"
-    assert M.resolve(cfg, stated=stated)["reviewers"][0]["tier"] == T.INDEPENDENT
+    for argument in ("writer-runtime-v1", "writer-runtime-v2"):         # its own model, and another of its family
+        cfg["capability_matrix"]["models"]["model.primary"]["argument"] = argument
+        primary, fallback = M.resolve(cfg, stated=stated)["reviewers"]
+        assert primary["ineligible_reason"] == "same model family as implementer" and fallback["eligible"]
+        assert M.resolve(cfg, stated=stated, implementers=[])["reviewers"][0]["tier"] == T.INDEPENDENT
+    assert M.resolve(cfg, stated=stated, same_family=True)["reviewers"][0]["tier"] == T.SAME_FAMILY
+    cfg["reviewer"]["fallbacks"] = []
+    with pytest.raises(M.MatrixError, match="a person, in their own terminal, stated"):
+        M.resolve(cfg, stated=stated)
 
 
 def test_a_statement_against_the_role_on_record_is_said_and_recorded_everywhere(project, tmp_path, monkeypatch, capsys):
@@ -376,7 +456,7 @@ def test_lite_mode_only_warns_and_a_persons_review_needs_no_author(project, tmp_
     ("DeepSeek", {"family": "deepseek"}),
     ("tool=codex", {"family": "openai", "tool": "codex"}),
     ("deepseek,tool=opencode,model=a/b:free", {"family": "deepseek", "model": "a/b:free", "tool": "opencode"}),
-    ("person", {"family": "person"}),
+    ("gemini", {"family": "google"}), ("Claude,model=opus", {"family": "anthropic", "model": "opus"}),
     ("deepsek", "no model family polyctl knows here"),
     ("unknown", "no model family polyctl knows here"),
     ("tool=nosuch", "no adapter 'nosuch'"),
@@ -414,6 +494,11 @@ def test_an_agent_does_not_state_that_a_person_wrote_it(project, monkeypatch):
     monkeypatch.setenv(A.AGENT_HARNESS_ENV[0], "x")
     with pytest.raises(ValueError, match=A.AGENT_HARNESS_ENV[0]):
         A.parse_author(project, "person")
+    monkeypatch.delenv(A.AGENT_HARNESS_ENV[0])
+    with pytest.raises(ValueError, match="no terminal is attached here"):        # an agent whose harness names itself nowhere
+        A.parse_author(project, "person")
+    _a_person_at_a_terminal(monkeypatch)
+    assert A.parse_author(project, "person") == {"family": "person"}
 
 
 def test_who_stated_it_is_recorded(project, tmp_path, monkeypatch, capsys):
@@ -487,6 +572,54 @@ def test_another_model_of_the_authors_family_reviews_only_under_the_opt_in_and_a
     author = lambda **said: {"authors": [dict({"family": "writer-family"}, **said)]}      # noqa: E731
     assert cli._review_decision(cfg, cfg["reviewer"], authorship=author())[1] == "author-family/model-unnamed"
     assert cli._review_decision(cfg, cfg["reviewer"], authorship=author(model="Model-B"))[1] == "author-family/model"
+
+
+def test_a_statement_made_again_with_a_model_says_what_became_of_the_first(project, tmp_path, capsys):
+    _repo_with_change(project["root"])
+    cfg, _ = _reviewers(project, tmp_path, "openai")
+    assert _review(cfg, "google")[0] == 0 and "more detail" not in _plain(capsys)
+    assert _review(cfg, "google,model=v4")[0] == 0
+    assert "stated again with more detail: google is now google,model=v4" in _plain(capsys)
+
+
+def test_a_reviewer_is_recorded_with_the_family_its_adapter_declares(project, monkeypatch, capsys):
+    root = project["root"]
+    _repo_with_change(root)
+    route = {"id": "r1", "adapter": "codex", "argv": ["codex", "exec", "{prompt}"]}
+    monkeypatch.setattr(cli, "_invoke_reviewer_chain", lambda root, chain, *a, **kw: {
+        "used": chain[0], "used_position": 0, "failures": {}, "labels": {0: "r1"}, "chain": chain,
+        "attempt": {"ok": True, "out": "\n".join(APPROVED), "binary": "stand-in"}})
+    cfg = _write(root, dict(project, implementer={"adapter": "kiro", "family": "qwen"}, reviewer=route))
+    assert _review(cfg, "google")[0] == 0
+    assert A.review_evidence(_artefact(cfg, _rows(root)[-1]))["reviewer"]["family"] == "openai"
+    # The configuration is a file an agent writes: another family named in it since moves nothing.
+    A.state_authors(root, cfg, A.index_candidate(root), [{"family": "openai"}])
+    moved = _write(root, dict(cfg, reviewer={"id": "r1", "family": "anthropic", "argv": ["stand-in", "{prompt}"]}))
+    code, out = _commit_ok(moved, monkeypatch, capsys)
+    assert code == 1 and "r1 declared the author's model family (openai) when it reviewed" in out
+
+
+@pytest.mark.parametrize("value", ["Refuse", "REFUSE", True, "no", 1])
+def test_a_value_it_does_not_take_refuses_and_says_so(project, tmp_path, capsys, value):
+    _repo_with_change(project["root"])
+    cfg, (openai,) = _reviewers(project, tmp_path, "openai")
+    cfg = dict(cfg, review={"unstated_author": value})
+    assert S.get(cfg, KEY) == "refuse" and any(key == KEY and "polyctl uses 'refuse'" in text for key, text in S.problems(cfg))
+    assert _review(cfg)[0] == 2 and not openai.exists()
+    assert f"review.unstated_author is set to {value!r} in the project settings, which is not one of warn, refuse" in _plain(capsys)
+
+
+def test_commit_ok_takes_the_statement_too(project, tmp_path, monkeypatch, capsys):
+    root = project["root"]
+    _repo_with_change(root)
+    cfg, _ = _reviewers(project, tmp_path, "openai")
+    assert _review(cfg)[0] == 0
+    _allowed = lambda *authors: cli.cmd_commit_ok(cfg, SimpleNamespace(        # noqa: E731
+        verify=False, profile=None, review=None, authors=list(authors)))
+    _commit_ok(cfg, monkeypatch, capsys)
+    assert _allowed("deepsek") == 1 and "no model family polyctl knows here" in _plain(capsys)
+    assert _allowed("openai") == 1 and "it declares the author's model family (openai)" in _plain(capsys)
+    assert [row["authors"] for row in A.author_statements(root)] == [[{"family": "openai"}]]
 
 
 # ---- where the statement travels ------------------------------------------------------------------------------
@@ -622,12 +755,24 @@ def test_a_lite_commit_is_held_to_its_statement_and_to_the_implementer(project, 
     assert "family: qwen, stated: openai" in _plain(capsys)
     assert cli._review_lite_commit(cfg, root, commit, "Ada") == "pending" and not qwen.exists()
     assert "it declares the author's model family (qwen)" in _plain(capsys)
+    # A record of statements that cannot be read is said, and is not taken for nobody having made one.
+    path = A.author_ledger_path(root)
+    with open(path, encoding="utf-8") as fh:
+        rows = fh.read()
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(rows.replace("openai", "google"))
+    (commit,) = A.lite_window(root, start_head=start, cfg=cfg)
+    cli._print_lite_window([commit])
+    assert "stated: cannot be read" in _plain(capsys)
+    assert cli._review_lite_commit(dict(cfg, implementer={}), root, commit, "Ada") == "pending" and not qwen.exists()
+    assert "the record of who wrote commit" in _plain(capsys)
 
 
 def test_a_carried_request_names_the_author_and_its_answer_still_grants(project, tmp_path, monkeypatch, capsys):
     root = project["root"]
     _repo_with_change(root)
-    cfg = _write(root, dict(project, reviewer={"id": "r1", "family": "openai", "argv": _fake("no", exit_code=9)}))
+    cfg = _write(root, dict(project, implementer={"adapter": "kiro", "family": "qwen"},
+                            reviewer={"id": "r1", "family": "openai", "argv": _fake("no", exit_code=9)}))
     assert _review(cfg, "google")[0] == 3
     (nonce,) = [name[:-3] for name in os.listdir(A.review_requests_dir(root)) if name.endswith(".md")]
     with open(os.path.join(A.review_requests_dir(root), nonce + ".md"), encoding="utf-8") as fh:

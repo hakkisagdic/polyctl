@@ -271,7 +271,7 @@ def _print_lite_window(window, choice=None, plan=False):
     for c in window:
         fam = f", family: {c['author_family']}" if c.get("author_family") else ""
         claimed = ", ".join(A.authorship_families(c.get("claimed")))
-        fam += f", stated: {claimed}" if claimed else ""
+        fam += f", stated: {claimed}" if claimed else ", stated: cannot be read" if c.get("claims_unread") else ""
         print(f"  {c['short']}  {A.shown_text(c.get('subject') or '')}  ({A.shown_text(c.get('author') or '')}{fam})")
     if plan:
         print("choices for `polyctl mode full --by <name>`:")
@@ -342,6 +342,10 @@ def _review_lite_commit(cfg, root, commit, by, boundary=None, statement=None):
     if parent and A.range_unchanged(root, parent, commit["sha"]) is True:
         A.record_lite_catchup(root, commit, "reviewed-clean", by=by, why="commit has no net tree change")
         return "reviewed-clean"
+    if commit.get("claims_unread"):
+        print(f"  {C['red']}not reviewed{C['reset']}: the record of who wrote commit {commit['short']} cannot be read: "
+              f"{A.shown_text(commit['claims_unread'])}; the commit stays pending")
+        return "pending"
     established = commit.get("author_family") or A.commit_author_family(root, cfg, commit)
     stated = (
         {key: statement[key] for key in ("family", "by", "user", "interactive")}

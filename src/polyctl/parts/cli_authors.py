@@ -62,6 +62,7 @@ def _contradicted(cfg, authors, recorded=None):
 
     That is no fault by itself - the role says who is asked to write next - and it is what a false statement looks like.
     """
+    from . import tiers as T
     impl = _implementer_guess(cfg)
     rows = recorded.get("contradicts") if isinstance(recorded, dict) \
         and isinstance(recorded.get("contradicts"), list) else []
@@ -70,7 +71,7 @@ def _contradicted(cfg, authors, recorded=None):
         row = {"role": "implementer", "harness": impl.get("adapter"), "family": impl["family"]}
         rows += [row] if row not in rows else []
     named = A.authorship_families({"authors": authors})
-    return [row for row in rows if str(row["family"]).strip().lower() not in named]
+    return [row for row in rows if T.family_name(row["family"]) not in named]
 
 
 def _contradictions(authorship):
@@ -80,6 +81,7 @@ def _contradictions(authorship):
             f"family of the {row.get('role')} polyctl has on record"
             + (f" (harness {row['harness']})" if row.get("harness") else "")
             + ": the statement is a claim, and polyctl cannot tell which of the two wrote it"
+            + ("" if _person_stated(authorship) else ", so a reviewer is held to both until a person states it")
             for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict) and row.get("family")]
 
 
@@ -89,6 +91,31 @@ def _person_stated(authorship):
     said = authorship.get("stated_by") if isinstance(authorship, dict) else None
     return any(isinstance(by, dict) and by.get("interactive") is True and not by.get("harness") and not by.get("role")
                for by in (said if isinstance(said, list) else []))
+
+
+def _implementers_held(cfg, authorship):
+    """Who held the implementer role when each statement of these bytes was made, whom a reviewer is held to beside the
+    authors stated: nobody once a person made one of the statements, and the role as it stands now beside one that does not say.
+
+    The role may move on after the candidate is handed over, and that neither opens nor closes a review of it.
+    """
+    if not _stated(authorship) or _person_stated(authorship):
+        return []
+    held = []
+    for by in [by for by in authorship.get("stated_by") or [] if isinstance(by, dict)] or [{}]:
+        role = by["implementer"] if isinstance(by.get("implementer"), dict) else _implementer_now(cfg)
+        held += [role] if role and role not in held else []
+    return held
+
+
+def _implementer_now(cfg):
+    """The implementer role as a statement records it, in the words a review judges by; {} where nobody holds it."""
+    if not cfg.get("implementer"):
+        return {}
+    if M.is_strict(cfg):
+        guess = _implementer_guess(cfg)
+        return {"family": guess.get("family"), "model": guess.get("model")}
+    return _implementer_facts(cfg)
 
 
 def _implementer_guess(cfg):
@@ -155,10 +182,26 @@ def _unstated_text(cfg, authorship, item, refused):
         else "written in a session polyctl cannot name"
     what = f"slice {item}" if item else f"the staged candidate {str((authorship or {}).get('candidate') or '')[:19]}, " \
                                         "of no running slice"
-    then = "it is refused (review.unstated_author)" if refused \
+    problem = S.resolve(cfg, "review.unstated_author")[2]
+    then = f"it is refused ({problem or 'review.unstated_author'})" if refused \
         else "this version only warns, and a later version of polyctl refuses it"
     return (f"author not established: nobody stated which model family wrote {what}, {where}, so no reviewer is shown to "
             f"be independent of it; {then}. State it: {AUTHOR_HOW}")
+
+
+def _state_authors_given(cfg, texts, candidate):
+    """((the authors these `--author` values state, those stated before), None), recorded for this candidate, or
+    ((None, None), why not)."""
+    try:
+        said = A._every_author([A.parse_author(cfg, text) for text in texts])
+        before = _candidate_authors(cfg, candidate)[0] if said else []
+        if said:
+            A.state_authors(cfg["root"], cfg, candidate, said, implementer=_implementer_now(cfg))
+    except ValueError as exc:
+        return (None, None), f"--author: {exc}"
+    except Exception as exc:
+        return (None, None), f"--author could not be recorded: {exc}"
+    return (said, before), None
 
 
 def _review_authorship(cfg, args, person=False, say=print):
@@ -176,14 +219,9 @@ def _review_authorship(cfg, args, person=False, say=print):
         return None, None
     if not candidate["changed_paths"]:
         return None, None
-    try:
-        said = A._every_author([A.parse_author(cfg, text) for text in said])
-        if said:
-            A.state_authors(cfg["root"], cfg, candidate, said)
-    except ValueError as exc:
-        return None, f"--author: {exc}"
-    except Exception as exc:
-        return None, f"--author could not be recorded: {exc}"
+    (said, before), refused = _state_authors_given(cfg, said, candidate)
+    if refused:
+        return None, refused
     try:
         authorship = _candidate_authorship(cfg, candidate)
     except Exception as exc:
@@ -192,6 +230,10 @@ def _review_authorship(cfg, args, person=False, say=print):
     if said and dropped:
         say(f"{C['dim']}stated before for these same bytes, and still counted: "
             f"{'; '.join(A.author_text(each) for each in dropped)}{C['reset']}")
+    for each in before:
+        if each not in _stated(authorship):
+            say(f"{C['yellow']}stated again with more detail{C['reset']}: {A.author_text(each)} is now "
+                + "; ".join(A.author_text(more) for more in _stated(authorship) if each.items() <= more.items()))
     for line in _contradictions(authorship):
         say(f"{C['yellow']}contradiction{C['reset']}: {line}")
     if not person and not _stated(authorship):
