@@ -236,13 +236,14 @@ ones that may go, as a dry run until `--yes`.
 A worktree may go when its branch is merged into the default branch, when the board
 rejected the slice that owns it (`worktree: <path>` or `branch: <name>` on the item), or
 when its directory is already gone. It is never removed while it holds product changes
-nobody committed, a review in flight, or the command that is asking. The mailbox is no product
+nobody committed, a review in flight, or the command that is asking. A change in a file marked `skip-worktree`
+or `assume-unchanged`, which `git status` passes over, keeps it too. The mailbox is no product
 under the name the project configured (`mailbox`) and no other: where that is not `agent-mail`,
 uncommitted files in an `agent-mail/` are changes that keep the worktree. Retiring one copies
 its `.polyctl/` state, review artefacts, the mailbox and a harness's own directory, such as
 `.claude/`, that holds uncommitted files, ones git ignores among them, to `~/.polyctl/archive/<project>/`,
 keeps its branch tip reachable as `refs/polyctl/archive/<branch>-<stamp>`, and a commit checked out on no
-branch as `refs/polyctl/archive/detached/<commit>-<stamp>`, removes the worktree and the branch, and
+branch, now or before a branch was checked out again, as `refs/polyctl/archive/detached/<commit>-<stamp>`, removes the worktree and the branch, and
 runs `git worktree prune` so no administrative file is left behind. Anything else git ignores, such as an
 `.env`, is deleted with the worktree and archived nowhere: both the dry run and the removal name it, and never print
 what it holds. A commit made after polyctl read the worktree keeps it, and so does a `reviews` or `mailbox` name

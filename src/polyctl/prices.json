@@ -51,7 +51,7 @@
     "google": {
       "as_of": "2026-12-25",
       "source": "https://aistudio.google.com/docs/pricing",
-      "scope": "Gemini Developer API list prices of the paid tier at the Standard rate, with implicit caching. Not covered: the free tier, the Batch API and other service tiers, the hourly storage of an explicit cache, grounding, and Google Cloud. The page says cache writes on Gemini 4 models are charged from 2027-01-12. Left out: models priced by prompt length or by the kind of input, and Gemini 3.6 and 3.8 Flash, whose prices double on 2027-01-01.",
+      "scope": "Gemini Developer API list prices of the paid tier at the Standard rate, with implicit caching. Not covered: the free tier, the Batch API and other service tiers, the hourly storage of an explicit cache, grounding, and Google Cloud. The page says cache writes on Gemini 4 models are charged from 2027-01-12: until this table lists that price, an estimate for later use leaves them out. Left out: models priced by prompt length or by the kind of input, and Gemini 3.6 and 3.8 Flash, whose prices double on 2027-01-01.",
       "models": {
         "gemini-4-carbon": {"input": 4, "cache_read": 0.2, "output": 20},
         "gemini-4-neon": {"input": 3, "cache_read": 0.15, "output": 15},

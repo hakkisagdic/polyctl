@@ -155,7 +155,8 @@ def _range_families(author):
     that was not without it where a role goes by no family anybody can name, or where a grant recorded none and nobody
     held the implementer role: the range waits for a person. A grant given in a session polyctl did not start records
     none either. The implementer role stands in for it there, as docs/roles.md says, but not in a capability-matrix
-    project (`strict`), which takes a family from its bindings alone: that range waits too.
+    project (`strict`), which takes a family from its bindings alone: that range waits too. A commit of the lite window
+    has no grant, so neither holds of it.
     """
     from . import tiers as T
     author = author if isinstance(author, dict) else {}

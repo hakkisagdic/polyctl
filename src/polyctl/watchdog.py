@@ -2521,9 +2521,12 @@ def _run_usage(root, cfg, start, readings, counted):
                     max((n for n, row in enumerate(rows) if row["at"] < start), default=None))
     rows, now = rows[at_start or 0:], A.held_session(cfg)
     earlier, known = [], {(now["adapter"], now["session"])}
-    for row in rows:
+    held = [row for row in rows if not (row.get("session") is None and row.get("how") == "none")]
+    # The implementer can have gone back to the session it began in: that one opens the record, not the one after it.
+    opener = 0 if not held or (held[0].get("adapter"), held[0].get("session")) in known else 1
+    for row in held:
         ident = (row.get("adapter"), row.get("session"))
-        if ident not in known and not (row.get("session") is None and row.get("how") == "none"):
+        if ident not in known:
             known.add(ident)
             earlier.append(row)
 
@@ -2551,7 +2554,7 @@ def _run_usage(root, cfg, start, readings, counted):
         except Exception as exc:
             print(f"an earlier session of the implementer could not be read ({exc})")
             raise SpendMissing("the transcript of an earlier session of the run could not be read") from None
-    unit, events, first = found[0][0], [], found[1 if earlier else 0][2]
+    unit, events, first = found[0][0], [], found[opener][2]
     if at_start is None and (first is None or first > start):
         raise SpendMissing("no record of the implementer's session when the run started")
     for spent_in, seen, _ in found:

@@ -751,6 +751,18 @@ def test_only_in_a_matrix_does_a_grant_of_a_session_nobody_knows_wait_for_a_pers
     assert cli._range_families(cli._catchup_author(landed, None, strict=True)) == ["openai", "qwen"]
 
 
+def test_catch_up_itself_asks_whether_the_project_is_a_matrix(project, tmp_path, monkeypatch, capsys):
+    root = project["root"]
+    cfg, qwen = _landed_under_a_waiver(project, tmp_path, monkeypatch, capsys, "openai", role=None)
+    monkeypatch.setattr(cli.M, "is_strict", lambda cfg: True)
+
+    _catchup(cfg)
+
+    out = _plain(capsys)
+    assert "the family of the model that wrote it is not established" in out and "--author-family <family>" in out
+    assert not qwen.exists() and len(A.open_waivers(root)) == 1
+
+
 def test_no_reviewer_starts_on_a_range_whose_author_is_not_established(project, tmp_path, monkeypatch, capsys):
     """`polyctl catchup` passes such a range over; the review itself refuses it too, in a capability matrix as well."""
     root = project["root"]

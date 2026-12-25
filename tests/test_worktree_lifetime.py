@@ -557,3 +557,46 @@ def test_the_doctor_names_worktrees_that_may_go_with_their_size(project, tmp_pat
 
     # Git names a worktree with forward slashes on every platform.
     assert "1 may go" in text and "merged into" in text and str(tmp_path / "landed").replace(os.sep, "/") in text
+
+
+@pytest.mark.parametrize("mark", ["--skip-worktree", "--assume-unchanged"])
+def test_a_change_git_was_told_not_to_look_at_keeps_the_worktree(project, tmp_path, capsys, mark):
+    """`git status` passes over such a file, and the change in it was deleted with nobody told (FAB-5768)."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    [facts] = [fact for fact in A.worktree_facts(root, project) if fact["branch"] == "merged"]
+    _git(merged, "update-index", mark, "merged.txt")
+    os.utime(merged / "merged.txt", (1, 1))                     # touched, and as it was committed: no change
+    assert A._changes_git_hides(str(merged)) == []
+    (merged / "merged.txt").write_text("mine alone", encoding="utf-8")
+    assert _git(merged, "status", "--porcelain") == ""
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert "1 changed file(s) git was told not to look at: merged.txt" in capsys.readouterr().out
+    with pytest.raises(RuntimeError, match="git was told not to look at: merged.txt"):
+        A.prune_worktree(root, facts, apply=True)
+    assert (merged / "merged.txt").read_text(encoding="utf-8") == "mine alone"
+
+    # A sparse checkout marks each file it leaves out: none of them is a change of anyone's.
+    (merged / "merged.txt").unlink()
+    _git(merged, "update-index", "--skip-worktree", "merged.txt")
+    assert A._changes_git_hides(str(merged)) == []
+
+
+def test_a_commit_left_on_a_detached_head_stays_reachable(project, tmp_path, capsys):
+    """The branch was checked out again: only the worktree's own log of HEAD held the commit (FAB-5768)."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(merged, "checkout", "-q", "--detach")
+    first = _commit(merged, "first")
+    left = _commit(merged, "left")
+    _git(merged, "checkout", "-q", first)                       # its child holds it: one ref keeps both
+    _git(merged, "checkout", "-q", "merged")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=False)) == 0
+    assert f"would: keep {left[:12]}, committed on a detached HEAD and on no branch, at " in capsys.readouterr().out
+    assert _git(root, "for-each-ref", "refs/polyctl/archive/") == ""
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists()
+    assert _git(root, "for-each-ref", "--format=%(objectname)", "refs/polyctl/archive/detached/") == left

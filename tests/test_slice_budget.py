@@ -598,6 +598,22 @@ def test_a_run_with_no_session_on_record_for_its_start_is_read_only_from_one_tha
     assert [row["session"] for row in A.held_sessions(world.root)] == ["s-later"]
 
 
+def test_a_run_back_in_the_session_it_began_in_is_read_from_that_one(world):
+    now = time.time()
+    first = (_turn(now - 60, (now - 50, 9.0)), _turn(now + 1, (now + 2, 3.0)))
+    _hold(world, "s-first", *first)
+    _running(world)
+    Path(A.project_file(world.root, "held-sessions")).unlink()                # as a slice an older polyctl started
+    assert A.note_held_session(world.root, world.cfg) is True
+    _hold(world, "s-between", _turn(now + 20, (now + 21, 1.0)))
+    assert A.note_held_session(world.root, world.cfg) is True
+    _hold(world, "s-first", *first)
+    # The session after the first was asked when it began, and the slice was parked for it (FAB-851).
+    assert W.slice_budget(world.root, _cfg(world, slice_budget_spend=5.0), now=now + 40) is False
+    assert W.slice_budget(world.root, _cfg(world, slice_budget_spend=3.5), now=now + 40) is True
+    assert _needs(world) == "budget (spent 4 credit of 3.5)"
+
+
 def test_a_slice_started_before_the_implementer_had_a_session_is_not_parked_for_it(world):
     now = time.time()
     _implementer(world, adapter="kiro", session="auto")
