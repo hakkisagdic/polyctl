@@ -174,7 +174,8 @@ polyctl mcp config --no-write      # a client's config for that server
 the class it closes, nor lists `polyctl_verify` unless `--allow-verify` is given. Called by name anyway, a closed tool
 answers `isError: true`, naming the class and the flag, and nothing changes; so it is for a prompt and, with
 `--no-read`, a resource.* The classes and the role narrow each other: a tool is served when its role has it and its
-class is open. `--no-write --allow-verify` is not read-only, since a gate run records its verification. An unknown
+class is open. `--no-write --allow-verify` is not read-only, since a gate run records its verification. With
+`--no-read --allow-verify`, `polyctl_verify` answers the exit status alone: what the gates printed and the record stay back. An unknown
 `--no-` flag stops the server before it answers, so a misspelt one never serves every tool.
 
 `polyctl init` closes no class. A registration that a person restricted stays restricted when `polyctl init` writes
