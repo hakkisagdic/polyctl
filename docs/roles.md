@@ -285,7 +285,7 @@ polyctl review --author tool=codex --author deepseek                  # two did;
   `review.same_family` `labeled` its model too, where `opus` and `claude-opus-5-5`, or a model with and without its
   provider's prefix, its context size (`[1m]`) or its release date, are not taken for two. Where neither the block nor its adapter names a family, no reviewer can be
   shown to differ from it and all are refused: write `family` in the implementer block, which most adapters need, since
-  few run the models of one vendor alone; the statement already made then stands. The role that counts is the one
+  few run the models of one vendor alone; the statement already made then stands, where the block names its model too. The role that counts is the one
   held when the statement was made; a role that moves on afterwards neither opens nor closes a review, so a role put
   aside while a statement was made and put back since shows only in the `contradiction` line.
 - **A person's word sets the role aside.** Once a person made the statement - at a terminal, with no agent harness in the
@@ -354,7 +354,8 @@ same-family tier reaches it, since the grant recorded that family and never its 
 candidate with `polyctl review --author` are added to the one the grant recorded for the role that landed it, and never
 replace it; the review's header calls them stated, not proven. Where no person made the statement, the family of
 whoever held the implementer role when it was made, and when the grant was given, is held to as well, and where one of
-them names no family the range waits, its author not established, until a person names the author with
+them names no family, or the grant was given in a session polyctl did not start and so recorded none, the range waits,
+its author not established, until a person names the author with
 `polyctl catchup --author-family <family> --by <name>`. A commit of the lite window is held to the same rule. A
 person's review of exactly the range (`polyctl person-review --commits <range> --by <name>`, with
 the range `polyctl catchup --plan` names) holds whichever family wrote it, and `polyctl catchup` closes the

@@ -50,15 +50,16 @@ def _candidate_authorship(cfg, candidate, recorded=None):
     """
     authors, said = _candidate_authors(cfg, candidate, recorded)
     if authors:
-        contradicts = _contradicted(cfg, authors, recorded)
+        contradicts = _contradicted(cfg, authors, recorded, said)
         return {"state": A.AUTHOR_STATED, "candidate": candidate.get("digest"), "authors": authors, "stated_by": said,
                 **({"contradicts": contradicts} if contradicts else {})}
     return {"state": A.AUTHOR_NOT_ESTABLISHED, "candidate": candidate.get("digest"), "guess": _implementer_guess(cfg)}
 
 
-def _contradicted(cfg, authors, recorded=None):
+def _contradicted(cfg, authors, recorded=None, said=()):
     """[{role, harness, family}] of the implementer role as polyctl has it, where the authors stated do not include its
-    family: now, and as a review of the same bytes recorded it, since the role may have moved on.
+    family: now, when each statement in `said` was made, and as a review of the same bytes recorded it, since the role
+    may have moved on or been put back.
 
     That is no fault by itself - the role says who is asked to write next - and it is what a false statement looks like.
     """
@@ -67,9 +68,12 @@ def _contradicted(cfg, authors, recorded=None):
     rows = recorded.get("contradicts") if isinstance(recorded, dict) \
         and isinstance(recorded.get("contradicts"), list) else []
     rows = [row for row in rows if isinstance(row, dict) and row.get("family")]
-    if impl.get("family"):
-        row = {"role": "implementer", "harness": impl.get("adapter"), "family": impl["family"]}
-        rows += [row] if row not in rows else []
+    then = [by["implementer"] for by in said if isinstance(by, dict) and isinstance(by.get("implementer"), dict)]
+    for harness, family in [(impl.get("adapter"), impl.get("family"))] + [
+            (role.get("adapter"), _role_family(role)) for role in then]:
+        row = {"role": "implementer", "harness": harness, "family": family}
+        if family and T.family_name(family) not in {T.family_name(each["family"]) for each in rows}:
+            rows = rows + [row]
     named = A.authorship_families({"authors": authors})
     return [row for row in rows if T.family_name(row["family"]) not in named]
 
@@ -114,7 +118,8 @@ def _named_since(held, known):
     def same(role):
         return [role.get(key) for key in ("adapter", "model", "engines", "actor")]
 
-    named = [role for role in known if role.get("adapter") and _role_family(role)]
+    # With no model named, two roles of one adapter cannot be told apart, and neither completes the other.
+    named = [role for role in known if role.get("adapter") and role.get("model") and _role_family(role)]
     out = []
     for role in held:
         if not _role_family(role):
@@ -147,7 +152,8 @@ def _range_families(author):
     They are the family the range's grant recorded, those stated for its candidate, those of whoever held the
     implementer role when each statement was made and when it was granted, and the one a person names for the run. A
     statement adds families and takes none away. Any agent can make one, so where no person did, it establishes nothing
-    that was not without it: a role whose family nobody can name, or a grant that recorded none, waits for a person.
+    that was not without it: a role whose family nobody can name, or a grant that recorded none - one given in a session
+    polyctl did not start, whatever the implementer role says - waits for a person.
     """
     from . import tiers as T
     author = author if isinstance(author, dict) else {}
@@ -159,7 +165,7 @@ def _range_families(author):
         roles += [by["implementer"] for by in claimed.get("stated_by") or []
                   if isinstance(by, dict) and isinstance(by.get("implementer"), dict) and by["implementer"]]
         roles = _named_since(roles, roles)
-        if not all(map(_role_family, roles)) or (author.get("grant") and not roles and not author.get("family")):
+        if not all(map(_role_family, roles)) or (author.get("grant") and not author.get("family")):
             return []
         families |= set(map(_role_family, roles))
     return sorted((families - {None}) | set(A.authorship_families(claimed)))
@@ -251,6 +257,10 @@ def _state_authors_given(cfg, texts, candidate):
     ((None, None), why not)."""
     try:
         said = A._every_author([A.parse_author(cfg, text) for text in texts])
+        if said and M.is_strict(cfg) and cfg.get("implementer") and not _implementer_now(cfg)["family"]:
+            # Recorded now, it would hold these bytes to a role nobody can name, also once the matrix is put right.
+            return (None, None), ("--author is not recorded: the capability matrix does not resolve, so it does not say "
+                                  "which family holds the implementer role; put it right first (polyctl doctor)")
         before = _candidate_authors(cfg, candidate)[0] if said else []
         if said:
             A.state_authors(cfg["root"], cfg, candidate, said, implementer=_implementer_now(cfg))
