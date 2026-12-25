@@ -283,9 +283,11 @@ polyctl review --author tool=codex --author deepseek                  # two did;
   among them, so a reviewer is held to the families stated and to the implementer role as well: whoever that role keeps
   out with nothing stated stays out. That is its family as the block or its adapter declares it, and under
   `review.same_family` `labeled` its model too, where `opus` and `claude-opus-5-5`, or a model with and without its
-  provider's prefix, are not taken for two. Where neither the block nor its adapter names a family, no reviewer can be
-  shown to differ from it and all are refused: write `family` in the implementer block. The role that counts is the one
-  held when the statement was made; a role that moves on afterwards neither opens nor closes a review.
+  provider's prefix, its context size (`[1m]`) or its release date, are not taken for two. Where neither the block nor its adapter names a family, no reviewer can be
+  shown to differ from it and all are refused: write `family` in the implementer block, which most adapters need, since
+  few run the models of one vendor alone; the statement already made then stands. The role that counts is the one
+  held when the statement was made; a role that moves on afterwards neither opens nor closes a review, so a role put
+  aside while a statement was made and put back since shows only in the `contradiction` line.
 - **A person's word sets the role aside.** Once a person made the statement - at a terminal, with no agent harness in the
   environment and no role's turn behind it - a reviewer is held to the authors stated alone, and a model of the
   implementer's family may review what another wrote.
@@ -350,9 +352,10 @@ records reviews only from its declared bindings and refuses it.
 **Catch-up** keeps its rule: a waived range is held to the family that wrote it, and no
 same-family tier reaches it, since the grant recorded that family and never its model. Families stated for the
 candidate with `polyctl review --author` are added to the one the grant recorded for the role that landed it, and never
-replace it; the review's header calls them stated, not proven. Where the grant recorded no role and no person made the
-statement, the implementer role's family is held to as well, until a person names the author with
-`polyctl catchup --author-family <family> --by <name>`. A
+replace it; the review's header calls them stated, not proven. Where no person made the statement, the family of
+whoever held the implementer role when it was made, and when the grant was given, is held to as well, and where one of
+them names no family the range waits, its author not established, until a person names the author with
+`polyctl catchup --author-family <family> --by <name>`. A commit of the lite window is held to the same rule. A
 person's review of exactly the range (`polyctl person-review --commits <range> --by <name>`, with
 the range `polyctl catchup --plan` names) holds whichever family wrote it, and `polyctl catchup` closes the
 waiver on it with no reviewer started.

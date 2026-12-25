@@ -101,11 +101,68 @@ def _implementers_held(cfg, authorship):
     """
     if not _stated(authorship) or _person_stated(authorship):
         return []
-    held = []
+    held, now = [], _implementer_now(cfg)
     for by in [by for by in authorship.get("stated_by") or [] if isinstance(by, dict)] or [{}]:
-        role = by["implementer"] if isinstance(by.get("implementer"), dict) else _implementer_now(cfg)
+        role = by["implementer"] if isinstance(by.get("implementer"), dict) else now
         held += [role] if role and role not in held else []
-    return held
+    return _named_since(held, held + [now])
+
+
+def _named_since(held, known):
+    """`held`, where a role recorded with no family is replaced by what the same role - its adapter, model, program and
+    actor - declares in `known`: a statement made before `family` was written in its block is no reason to wait for ever."""
+    def same(role):
+        return [role.get(key) for key in ("adapter", "model", "engines", "actor")]
+
+    named = [role for role in known if role.get("adapter") and _role_family(role)]
+    out = []
+    for role in held:
+        if not _role_family(role):
+            role = next((each for each in named if same(each) == same(role)), role)
+        out += [role] if role not in out else []
+    return out
+
+
+def _role_family(role):
+    """The one family a recorded implementer role goes by, or None: its block's and its adapter's where they agree, and a
+    capability matrix's own."""
+    from . import tiers as T
+    return T.family_name(role.get("declared") if "declared" in role else role.get("family"))
+
+
+def _held_at_grant(cfg, authorship):
+    """Every implementer role a waived candidate's later review is held to beside the authors stated: those held when the
+    statements were made and the one its grant is given under; nobody once a person made one of the statements."""
+    if not _stated(authorship) or _person_stated(authorship):
+        return []
+    held, now = _implementers_held(cfg, authorship), _implementer_now(cfg)
+    return held + ([now] if now and now not in held else [])
+
+
+def _range_families(author):
+    """(the model families a landed range is held to, sorted), [] where they are not established: the one rule for every
+    review of work that landed before it was reviewed - a waived range under catch-up, a commit of the lite window, and
+    either in a capability matrix (FAB-4945).
+
+    They are the family the range's grant recorded, those stated for its candidate, those of whoever held the
+    implementer role when each statement was made and when it was granted, and the one a person names for the run. A
+    statement adds families and takes none away. Any agent can make one, so where no person did, it establishes nothing
+    that was not without it: a role whose family nobody can name, or a grant that recorded none, waits for a person.
+    """
+    from . import tiers as T
+    author = author if isinstance(author, dict) else {}
+    named = author.get("stated") if isinstance(author.get("stated"), dict) else {}
+    claimed = author.get("claimed") if isinstance(author.get("claimed"), dict) else {}
+    families = {T.family_name(author.get("family")), T.family_name(named.get("family"))}
+    if _stated(claimed) and not named.get("family") and not _person_stated(claimed):
+        roles = [role for role in author.get("held") or [] if isinstance(role, dict)]
+        roles += [by["implementer"] for by in claimed.get("stated_by") or []
+                  if isinstance(by, dict) and isinstance(by.get("implementer"), dict) and by["implementer"]]
+        roles = _named_since(roles, roles)
+        if not all(map(_role_family, roles)) or (author.get("grant") and not roles and not author.get("family")):
+            return []
+        families |= set(map(_role_family, roles))
+    return sorted((families - {None}) | set(A.authorship_families(claimed)))
 
 
 def _implementer_now(cfg):
@@ -115,7 +172,7 @@ def _implementer_now(cfg):
     if M.is_strict(cfg):
         guess = _implementer_guess(cfg)
         return {"family": guess.get("family"), "model": guess.get("model")}
-    return _implementer_facts(cfg)
+    return dict(_implementer_facts(cfg), adapter=A.block_adapter(cfg["implementer"]))
 
 
 def _implementer_guess(cfg):

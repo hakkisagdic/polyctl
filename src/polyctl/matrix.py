@@ -438,7 +438,8 @@ def resolve(cfg, require_independent=True, author_families=(), same_family=False
             decided, refusal = tiers.tier(
                 {"family": identity["family"], "declared": identity["family"], "model": identity["model_argument"]},
                 {"stated": list(stated), "implementers": [
-                    {"family": each.get("family"), "declared": each.get("family"), "model": each.get("model")}
+                    {"family": each.get("family"), "declared": each.get("declared", each.get("family")),
+                     "model": each.get("model")}
                     for each in ([{"family": implementer_identity["family"], "model": implementer_identity["model_argument"]}]
                                  if implementers is None else implementers)]},
                 same_family=same_family)
