@@ -742,7 +742,9 @@ def cmd_init(cfg, args):
         put(".polyctl/ledger/.gitkeep", "")
     put(".polyctl/decisions/.gitkeep", "")
     put("semantic-review/.gitkeep", "")
-    put("agent-mail/README.md", language.text(runtime_cfg, "init.mail-readme"))
+    # In the project's own mailbox: under another name it is an untracked product file `commit-ok` refuses (FAB-5768).
+    box = A._archive_part(runtime_cfg.get("mailbox", "agent-mail"), "mailbox")[0] or "agent-mail"
+    put(f"{box}/README.md", language.text(runtime_cfg, "init.mail-readme"))
 
     gi = os.path.join(root, ".gitignore")
     # Read only as the project's own file: a FIFO there held init for as long as its writer liked, and a link was read

@@ -117,6 +117,19 @@ def test_init_writes_english_unless_the_project_or_the_machine_chose_turkish(pro
     assert _init(tmp_path / "machine", capsys) == turkish
 
 
+@pytest.mark.parametrize("mailbox,written", [("mail/box", "mail/box"), ("../mail", "agent-mail"), ("", "agent-mail")])
+def test_init_writes_the_mail_readme_into_the_projects_own_mailbox(tmp_path, capsys, mailbox, written):
+    """In `agent-mail/` under another mailbox it was an untracked product file, which `commit-ok` refuses (FAB-5768)."""
+    root = tmp_path / "boxed"
+    (root / ".polyctl").mkdir(parents=True)
+    (root / ".polyctl" / "config.json").write_text(json.dumps({"project": "acme-api", "mailbox": mailbox}), encoding="utf-8")
+    subprocess.run([conftest.GIT, "init", "-q"], cwd=root, check=True)
+
+    assert cli.cmd_init({"root": str(root)}, _init_args(name="acme-api", profile=None, agent="kiro")) == 0
+
+    assert sorted(path.parent.relative_to(root).as_posix() for path in root.rglob("README.md")) == [written]
+
+
 def test_init_keeps_the_files_a_project_has_whatever_its_language_now_is(project, tmp_path, capsys):
     root = tmp_path / "kept"
     first = _init(root, capsys)

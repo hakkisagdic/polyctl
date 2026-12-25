@@ -6,6 +6,7 @@ Every secret here is made at run time, so no file of this repository holds one.
 import json
 import os
 import subprocess
+import sys
 import urllib.parse
 
 import pytest
@@ -102,6 +103,46 @@ def test_a_file_named_after_what_it_holds_does_not_give_it_away(secret):
         written = json.dumps(sarif.to_sarif(_report({"path": path})))
 
         assert secret not in urllib.parse.unquote(written) and "REDACTED" in sarif._uri(path)
+
+
+def test_a_redacted_path_is_not_in_the_fingerprint_either(repo, tmp_path):
+    """The hash of a path that holds an identity number gives it back to whoever tries every number."""
+    name = f"kimlik-{TCKN}.json"
+    (repo / name).write_text(f"tckn: '{TCKN}'\n", encoding="utf-8")
+    out, xml = tmp_path / "out.sarif", tmp_path / "out.xml"
+
+    assert _scan(repo, "--paths", name, "--sarif", str(out), "--junit", str(xml)) == 1
+
+    raw = SEC.fingerprint_secret(name, 1, "SEC-008", TCKN)
+    shown = SEC.fingerprint_secret("kimlik-REDACTED.json", 1, "SEC-008", TCKN)
+    for text in (out.read_text(encoding="utf-8"), xml.read_text(encoding="utf-8")):
+        assert raw not in text and shown in text
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux file systems take a name that is not UTF-8")
+def test_a_finding_in_a_file_whose_name_is_not_utf_8_is_reported(repo, tmp_path):
+    with open(os.path.join(os.fsencode(repo), b"n\xe9.py"), "w", encoding="utf-8") as fh:
+        fh.write(ANTHROPIC + "\n")
+
+    report = SEC.scan_paths(str(repo), ["."])
+    assert [f["rule_id"] for f in report["findings"]] == ["SEC-001"]
+    sarif.write_sarif(report, tmp_path / "out.sarif")
+    assert "n%E9.py" in (tmp_path / "out.sarif").read_text(encoding="utf-8")
+
+
+def test_a_linked_folder_of_the_checkout_leads_no_report_out_of_it(repo, tmp_path, capsys, monkeypatch):
+    (repo / "clean.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "elsewhere" / "deep").mkdir(parents=True)
+    try:
+        (repo / "reports").symlink_to(tmp_path / "elsewhere")
+    except OSError:
+        pytest.skip("no links can be made here")
+    monkeypatch.chdir(repo)
+
+    assert _scan(repo, "--paths", "clean.py", "--sarif", "reports/deep/out.sarif") == 1
+
+    assert "reports is a link" in capsys.readouterr().out
+    assert list((tmp_path / "elsewhere" / "deep").iterdir()) == []
 
 
 def test_the_secrets_above_cover_every_rule():

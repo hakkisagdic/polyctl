@@ -233,7 +233,7 @@ def _machine_jobs():
                 unit, _, kind = name.rpartition(".")
                 if name.startswith(timers) and kind in ("service", "timer"):
                     jobs.add(unit + ".timer")
-                elif name.startswith(poller) and kind == "service":
+                elif name.startswith(poller) and kind == "service" and not _poller_of_another(name):
                     jobs.add(name)
         for key in sorted(A.project_registry()):
             jobs |= {name for _, name in _installed_jobs(key)}

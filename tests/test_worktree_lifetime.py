@@ -328,6 +328,38 @@ def test_what_the_dirty_check_passes_over_is_archived(project, tmp_path, path):
     assert _archived(root)[path] == b"only in this worktree\n"
 
 
+def test_untracked_work_is_seen_whatever_git_is_told_to_show(project, tmp_path, capsys):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(root, "config", "status.showUntrackedFiles", "no")
+    _put(merged, ".claude/notes.md", b"only here\n")
+    _put(merged, "draft.txt", b"only here too\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert "1 uncommitted product change(s)" in capsys.readouterr().out and (merged / "draft.txt").exists()
+
+    (merged / "draft.txt").unlink()
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert not merged.exists() and _archived(root)[".claude/notes.md"] == b"only here\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs links and a FIFO")
+def test_a_harness_directory_that_is_a_link_is_archived_as_one_and_a_fifo_is_passed_over(project, tmp_path):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _put(tmp_path, "person/.credentials.json", b"a login\n")
+    os.symlink(tmp_path / "person", merged / ".claude")
+    _put(merged, ".codex/notes.md", b"only here\n")
+    os.mkfifo(merged / ".codex" / "pipe")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists() and (tmp_path / "person" / ".credentials.json").exists()
+    [archive] = _archive_hits(root, "worktree-*")
+    assert os.path.islink(os.path.join(str(archive), ".claude"))
+    assert sorted(os.listdir(os.path.join(str(archive), ".codex"))) == ["notes.md"]
+
+
 def test_a_harness_directory_as_it_was_committed_is_not_archived(project, tmp_path):
     root = project["root"]
     _put(Path(root), ".claude/settings.json", b"{}\n")

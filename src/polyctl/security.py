@@ -70,10 +70,10 @@ def fingerprint_secret(path, line_number, rule_id, raw_value):
     """Return a 16-hex finding fingerprint; never unsalted-hash low-entropy PII (SEC-008)."""
     salt = (os.environ.get("POLYCTL_SECURITY_SALT") or "").strip()
     if salt:
-        msg = f"{path}:{line_number}:{rule_id}:{raw_value}".encode(UTF8)
+        msg = f"{path}:{line_number}:{rule_id}:{raw_value}".encode(UTF8, "surrogatepass")
         return "hmac-sha256:" + hmac.new(salt.encode(UTF8), msg, hashlib.sha256).hexdigest()[:16]
     payload = f"{path}:{line_number}:{rule_id}" if rule_id == "SEC-008" else f"{path}:{line_number}:{rule_id}:{raw_value}"
-    return "sha256:" + hashlib.sha256(payload.encode(UTF8)).hexdigest()[:16]
+    return "sha256:" + hashlib.sha256(payload.encode(UTF8, "surrogatepass")).hexdigest()[:16]
 
 
 def _make_finding(rule, path, line_no, raw):

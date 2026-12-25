@@ -555,8 +555,28 @@ def _systemd_loaded(unit, kinds=("timer", "service")):
     return _systemd_running(_systemd_states(*(f"{unit}.{kind}" for kind in kinds)))
 
 
+def _poller_of_another(name):
+    """Whether the unit file at the poller's name is one polyctl did not write.
+
+    Until FAB-791 polyctl told Linux users to run the poller as a systemd service of their own, and theirs may have
+    this very name: it is never replaced, stopped or removed. One that cannot be read counts as theirs.
+    """
+    if name.rpartition(".")[2] != "service":
+        return False
+    path = os.path.join(_systemd_dir(), name)
+    if not os.path.lexists(path):
+        return False
+    try:
+        with open(path, encoding=UTF8, errors="replace") as fh:
+            return fh.readline().rstrip("\n") != SYSTEMD_POLLER_SERVICE.split("\n", 1)[0]
+    except OSError:
+        return os.path.exists(path) or not os.path.islink(path)
+
+
 def _systemd_there(name):
     """Whether one job, by its name, is there to take off: a file of it is, or the manager runs it or cannot say."""
+    if _poller_of_another(name):
+        return False
     unit, _, kind = name.rpartition(".")
     if any(os.path.lexists(path) for path in _systemd_job(name)[1]):
         return True

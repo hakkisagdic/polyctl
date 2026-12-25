@@ -89,7 +89,9 @@ def test_a_closed_class_is_listed_to_no_role(project, monkeypatch, capsys, role,
     listed, err = _listed(monkeypatch, capsys, project["root"], *flags, *(["--role", role] if role else []))
 
     served = mcp.EVERY_TOOL if role is None else mcp.ROLE_TOOLS[role]
-    assert listed == [name for name in mcp.EVERY_TOOL if name in served and mcp.TOOL_ACCESS[name] in open_classes]
+    also_read = () if "read" in open_classes else ("polyctl_inbox", "polyctl_fanout")
+    assert listed == [name for name in mcp.EVERY_TOOL if name in served and mcp.TOOL_ACCESS[name] in open_classes
+                      and name not in also_read]
     assert "so every tool is served" not in err             # it is not, with or without a role
 
 
@@ -154,8 +156,17 @@ def test_a_server_that_closes_read_answers_no_read_tool_resource_or_prompt(proje
                  {"id": "prompts", "method": "prompts/list"},
                  {"id": "prompt", "method": "prompts/get", "params": {"name": "status"}}]
 
+    _mail(project)
+    before = _contents(root)
+    # The mail and the board's items reach a session through these two as well, though they write.
+    requests += [{"id": name, "method": "tools/call", "params": {"name": name, "arguments": {}}}
+                 for name in ("polyctl_inbox", "polyctl_fanout")]
+
     answers, _ = _serve(monkeypatch, capsys, root, requests, "--no-read")
 
+    for name in ("polyctl_inbox", "polyctl_fanout"):
+        assert _refusal(answers[name]) == f"{name} reads the project too, and this server was started with --no-read"
+    assert _contents(root) == before
     for number, name in enumerate(READ):
         assert _refusal(answers[number]) == f"{name} is a read tool, and this server was started with --no-read"
     assert answers["list"]["result"] == {"resources": []}

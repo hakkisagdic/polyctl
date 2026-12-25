@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -743,7 +744,8 @@ def test_remove_and_uninstall_find_the_poller_and_take_it_off_checked_gone(proje
     key = A.project_key(project["root"])
     poller("install")
     assert cli._installed_jobs(key) == [("systemd service", poller.name)]
-    (poller.units / "polyctl-telegram-gone.service").write_text("[Service]\n", encoding="utf-8")  # a project deleted since
+    (poller.units / "polyctl-telegram-gone.service").write_text(poller.unit.read_text(encoding="utf-8"),
+                                                                encoding="utf-8")                 # a project deleted since
     (poller.units / "polyctl-telegram-gone.timer").write_text("[Timer]\n", encoding="utf-8")      # polyctl writes none
 
     jobs = cli._machine_jobs()
@@ -752,6 +754,31 @@ def test_remove_and_uninstall_find_the_poller_and_take_it_off_checked_gone(proje
     assert [cli._unschedule(name) for _, name in jobs] == [None, None]
     assert cli._machine_jobs() == [] == cli._installed_jobs(key) and fake()["active"] == []
     assert (poller.units / "polyctl-telegram-gone.timer").exists()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_unit_of_that_name_somebody_else_wrote_is_left_as_it_is(project, tmp_path, monkeypatch, poller, linked):
+    """Until FAB-791 polyctl told people on Linux to write one."""
+    fake = _systemd(tmp_path, monkeypatch)
+    poller.units.mkdir(parents=True)
+    mine = tmp_path / "mine.service" if linked else poller.unit
+    mine.write_text("[Service]\nExecStart=/usr/bin/polyctl telegram poll\n", encoding="utf-8")
+    if linked:
+        poller.unit.symlink_to(mine)
+    subprocess.run([str(tmp_path / "fake-bin" / "systemctl"), "--user", "daemon-reload"], check=True)
+    subprocess.run([str(tmp_path / "fake-bin" / "systemctl"), "--user", "enable", poller.name], check=True)
+    subprocess.run([str(tmp_path / "fake-bin" / "systemctl"), "--user", "restart", poller.name], check=True)
+    text = mine.read_bytes()
+
+    code, out = poller("install")
+    assert code == 1 and "is a unit polyctl did not write" in out
+    code, out = poller("uninstall")
+    assert code == 0 and "it was left as it is" in out
+    assert _poller_line(poller("status")[1]).startswith("not polyctl's — ")
+    assert cli._installed_jobs(A.project_key(project["root"])) == [] == cli._machine_jobs()
+
+    assert mine.read_bytes() == text and os.path.lexists(poller.unit) and os.path.lexists(poller.link)
+    assert fake()["active"] == [poller.name]
 
 
 # ---- the doctor --------------------------------------------------------------------------------

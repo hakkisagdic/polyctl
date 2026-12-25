@@ -413,7 +413,14 @@ def _changed_harness_dirs(tree):
     The dirty check passes over them, so prune copies them; one as it was committed is on the branch (FAB-5768).
     """
     return [name.rstrip("/") for name in harness_dirs() if os.path.lexists(os.path.join(tree, name.rstrip("/")))
-            and _git_output(tree, "status", "--porcelain", "--", name.rstrip("/")).strip()]
+            and _git_output(tree, "status", "--porcelain", "--untracked-files=normal", "--", name.rstrip("/")).strip()]
+
+
+def _skip_specials(folder, names):
+    """What `copytree` cannot copy and holds no work: a FIFO, a socket or a device a harness left in its directory."""
+    import stat
+    kinds = (stat.S_ISREG, stat.S_ISDIR, stat.S_ISLNK)
+    return [name for name in names if not any(kind(os.lstat(os.path.join(folder, name)).st_mode) for kind in kinds)]
 
 
 def prune_worktree(root, fact, apply=False, now=None, lane=None):
@@ -457,14 +464,16 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
             continue
         shown = name if isinstance(name, str) and name and name == " ".join(name.split()) else f"the configured {what}"
         refused.append(f"archive nothing for {what} {shown}: {why}")
-    if os.path.isdir(fact["path"]):
-        names += _changed_harness_dirs(fact["path"])
+    harness = _changed_harness_dirs(fact["path"]) if os.path.isdir(fact["path"]) else []
+    names += harness
     for part in _archive_parts(fact["path"], names):
         source, kept = os.path.join(fact["path"], part), os.path.join(archive, part)
-        folder = os.path.isdir(source)
+        # A harness directory that is a link leads to a person's own, with its logins and its transcripts: the archive
+        # keeps the link, not what it leads to (FAB-5768).
+        folder = os.path.isdir(source) and not (part in harness and os.path.islink(source))
         steps.append(f"archive {part}{'/' if folder else ''} to {archive}")
         if apply and folder:
-            shutil.copytree(source, kept, symlinks=True)
+            shutil.copytree(source, kept, symlinks=True, ignore=_skip_specials)
         elif apply:
             os.makedirs(os.path.dirname(kept), exist_ok=True)
             shutil.copy2(source, kept, follow_symlinks=False)

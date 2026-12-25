@@ -480,6 +480,11 @@ def _telegram_systemd_install(cfg, unit):
     root, service = cfg["root"], unit + ".service"
     argv = argv + ["-C", root, "telegram", "poll"]
     refused = f"{C['red']}not installed{C['reset']}: "
+    if _poller_of_another(service):
+        print(f"{refused}{_home_relative(os.path.join(_systemd_dir(), service))} is a unit polyctl did not write")
+        print("  nothing was changed. If it runs the poller, it does what this install would; to have polyctl's in its "
+              f"place, disable it (systemctl --user disable --now {service}), move the file away and install again")
+        return 1
     problem = _systemd_user_problem()
     if problem:
         print(f"{refused}no user systemd — {problem}")
@@ -532,6 +537,9 @@ def _telegram_systemd_install(cfg, unit):
 def _telegram_systemd_uninstall(unit):
     """Take the poller's service off the user systemd, checked gone; 1 when some of it is left, named."""
     service = unit + ".service"
+    if _poller_of_another(service):
+        print(f"{service} is a unit polyctl did not write: it was left as it is, and nothing of polyctl's is installed")
+        return 0
     there = _systemd_there(service)
     left = _systemd_unschedule(service) if there else None
     if left:
@@ -546,6 +554,9 @@ def _telegram_systemd_status(unit):
     that no user systemd answers here, and why."""
     service = unit + ".service"
     written = os.path.lexists(_systemd_job(service)[1][0])
+    if _poller_of_another(service):
+        return (f"{C['yellow']}not polyctl's{C['reset']} — {service} is a unit polyctl did not write; "
+                f"systemctl --user status {service} says how it is")
     problem = _systemd_user_problem()
     if problem:
         return (f"{C['yellow']}no user systemd{C['reset']} — {problem}; the poller's unit file is "

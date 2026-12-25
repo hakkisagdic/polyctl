@@ -159,7 +159,7 @@ server.
 
 | Class | Without a flag | Switch |
 |---|---|---|
-| read | open | `--no-read` closes it: no tool, resource or prompt that reads |
+| read | open | `--no-read` closes it: no tool, resource or prompt that reads, `polyctl_inbox` and `polyctl_fanout` among them |
 | write | open | `--no-write` closes it: no tool that writes, and no prompt that calls one |
 | run | closed | `--allow-verify` opens it: `polyctl_verify` |
 

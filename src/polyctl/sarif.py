@@ -4,6 +4,7 @@ A report file is uploaded, often to where everyone who reads the repository read
 shows and less: the masked match and the fingerprint, never the matched text, and a file's path with
 whatever in it reads as a secret taken out, since a file can be named after the key it holds.
 """
+import hashlib
 import json
 import os
 import re
@@ -44,6 +45,16 @@ def _shown_path(path):
     return path
 
 
+def _fingerprint(finding):
+    """The finding's fingerprint; where its path is redacted, one made of the redacted path. An unsalted hash of a path
+    that holds an identity number gives the number back to whoever tries them all."""
+    shown = _shown_path(finding["path"])
+    if finding["fingerprint"].startswith("hmac-") or shown == str(finding["path"]).replace(os.sep, "/"):
+        return finding["fingerprint"]
+    text = f"{shown}:{finding['line']}:{finding['rule_id']}"
+    return "sha256:" + hashlib.sha256(text.encode(UTF8, "surrogatepass")).hexdigest()[:16]
+
+
 def _uri(path):
     """The path as a relative URI reference, percent-encoded; a name that is not UTF-8 keeps its own bytes."""
     raw = _shown_path(path).encode(UTF8, "surrogatepass" if os.name == "nt" else "surrogateescape")
@@ -65,7 +76,7 @@ def to_sarif(report):
                 "message": {"text": f"{f['title']} ({f['masked_match']}). {f['remediation']}"},
                 "locations": [{"physicalLocation": {"artifactLocation": {"uri": _uri(f["path"])},
                                                     "region": {"startLine": f["line"]}}}],
-                "partialFingerprints": {"polyctl/v1": f["fingerprint"]},
+                "partialFingerprints": {"polyctl/v1": _fingerprint(f)},
             } for f in report["findings"]],
         }],
     }
@@ -85,7 +96,7 @@ def to_junit(report):
         case = ET.SubElement(suite, "testcase", classname=f"{SUITE}.{f['rule_id']}",
                              name=_xml(f"{_shown_path(f['path'])}:{f['line']}"))
         failure = ET.SubElement(case, "failure", type=f["rule_id"], message=_xml(f"{f['title']} ({f['masked_match']})"))
-        failure.text = _xml(f"{f['severity']}: {f['remediation']}\n{f['fingerprint']}")
+        failure.text = _xml(f"{f['severity']}: {f['remediation']}\n{_fingerprint(f)}")
     if not findings:
         ET.SubElement(suite, "testcase", classname=SUITE, name="no findings")
     return ET.tostring(suite, encoding=UTF8, xml_declaration=True)
@@ -93,7 +104,13 @@ def to_junit(report):
 
 def _write(path, data):
     """Write a report whole or not at all, over nothing but a file: a link in a pull request's checkout leads
-    anywhere, and a device replaced is a device lost."""
+    anywhere, and a device replaced is a device lost. A folder on the way that is a link is no better, inside the
+    directory the scan runs in; outside it the path is the caller's own."""
+    here, folder = os.getcwd(), os.path.dirname(os.path.abspath(path))
+    while folder.startswith(os.path.join(here, "")):
+        if os.path.islink(folder):
+            raise OSError(f"{folder} is a link")
+        folder = os.path.dirname(folder)
     try:
         standing = os.lstat(path).st_mode
     except FileNotFoundError:

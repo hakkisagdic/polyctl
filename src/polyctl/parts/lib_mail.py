@@ -656,7 +656,8 @@ def product_dirty(root, cfg, strict=False):
     # lost its first character, and a coordination file read as a product change.
     # Retirement needs a successful status read; advisory callers keep their fallback (TRIAGE-3-MEDIUM).
     try:
-        status = _git_output(root, "status", "--porcelain").decode(UTF8, "replace")
+        # Untracked files whatever status.showUntrackedFiles says: what this misses, prune deletes (FAB-5768).
+        status = _git_output(root, "status", "--porcelain", "--untracked-files=normal").decode(UTF8, "replace")
     except Exception:
         if strict:
             raise RuntimeError("status unreadable; inspect the worktree and retry pruning")

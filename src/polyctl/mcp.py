@@ -302,6 +302,8 @@ TOOL_ACCESS = {
     "polyctl_watchdog": "read",
     "polyctl_verify": "run",
 }
+# Write tools whose answer is also the project's own text: the mail, and the board's items. --no-read closes them too.
+ALSO_READ = ("polyctl_inbox", "polyctl_fanout")
 # The flag that closes each class that is open without one. `run` has none: it is closed until --allow-verify.
 CLOSING_FLAGS = {"read": "--no-read", "write": "--no-write"}
 ALLOW_RUN = "--allow-verify"
@@ -394,6 +396,8 @@ def access_refusal(name, closed=()):
         return f"{name} has no access class, so it is not served"
     if access in closed:
         return f"{name} is a {access} tool, and this server was started with {CLOSING_FLAGS[access]}"
+    if "read" in closed and name in ALSO_READ:
+        return f"{name} reads the project too, and this server was started with {CLOSING_FLAGS['read']}"
     return None
 
 
@@ -408,7 +412,7 @@ def served_tools(role, closed=(), allow_verify=False):
         return role_tools(role)
     shut = tuple(closed) + (() if allow_verify else ("run",))
     return tuple(name for name in role_tools(role) if TOOL_ACCESS.get(name) in ACCESS_CLASSES
-                 and TOOL_ACCESS[name] not in shut)
+                 and TOOL_ACCESS[name] not in shut and not ("read" in shut and name in ALSO_READ))
 
 
 def role_notice(role, closed=()):
