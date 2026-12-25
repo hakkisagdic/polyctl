@@ -129,8 +129,8 @@ def api(cfg, method, **params):
     # URL in an error that quoted it, and the poller's log and a notice kept that (FAB-791).
     token = cfg["token"]
     if not isinstance(token, str) or not TOKEN_SHAPE.fullmatch(token):
-        return {"ok": False, "error": f"the bot token in {CONF} is not one as @BotFather gives it; polyctl telegram setup "
-                                      "writes it again"}
+        return {"ok": False, "error": "the bot token is not one as @BotFather gives it; polyctl telegram setup writes it "
+                                      f"again: {CONF}"}
     url = API.format(token=token, method=method)
     data = urllib.parse.urlencode(
         {k: (json.dumps(v) if isinstance(v, (dict, list)) else v)
