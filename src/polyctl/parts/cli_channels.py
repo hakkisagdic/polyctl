@@ -345,12 +345,14 @@ def cmd_credits(cfg, args):
     return 0
 
 
-# What keeps the phone channel's poller running where there is no launchd, as `polyctl telegram install`, `uninstall` and
-# `status` say when they refuse: only macOS has launchd (LEADS-SECRETS).
+# What keeps the phone channel's poller running where polyctl schedules none, as `polyctl telegram install`, `uninstall`
+# and `status` say when they refuse: only macOS has launchd (LEADS-SECRETS), and on Linux it is a systemd user service
+# (FAB-791).
 TELEGRAM_POLLER_ELSEWHERE = {
     "schtasks": "Windows does not have; schedule `polyctl telegram poll` with Task Scheduler instead",
-    "systemd": "Linux does not have; keep `polyctl telegram poll` running as a systemd user service instead",
 }
+TELEGRAM_LINGER_ADVICE = ("the poller runs while you are logged in; to keep it running after you log out: "
+                          "loginctl enable-linger")
 
 
 def _telegram_steps(conf):
@@ -364,8 +366,8 @@ def _telegram_steps(conf):
                                                       conf=conf, kept=kept))
     if os.name == "nt":
         print(f"   {C['dim']}{language.text(None, 'private-file.windows')}{C['reset']}")
-    # The poller is a launchd job: where there is no launchd it is started by hand (LEADS-SECRETS).
-    then = "install" if _scheduler() == "launchd" else "poll"
+    # The poller is a launchd job, or a systemd service: where there is neither it is started by hand (LEADS-SECRETS).
+    then = "install" if _scheduler() in ("launchd", "systemd") else "poll"
     print(f"\n{C['b']}4.{C['reset']} {C['b']}polyctl telegram test{C['reset']} → {C['b']}polyctl telegram {then}{C['reset']}")
     print(f"\n{C['dim']}The allowlist is not optional: an inbound channel without one")
     print(f"is an authority surface open to whoever finds the bot.{C['reset']}")
@@ -461,6 +463,110 @@ def _hidden_input(prompt):
             return None
 
 
+def _telegram_systemd_install(cfg, unit):
+    """Write the phone channel's poller as a systemd user service, enable it and start it; 0 once it runs (FAB-791).
+
+    It is the launchd job in systemd's words: `polyctl telegram poll`, started again whenever it ends, by an absolute
+    program and with the PATH the watchdog's jobs get. Its text holds no token, which the poller reads from
+    ~/.polyctl/telegram.json. Run again, it writes the same unit and restarts the poller. Where no user systemd answers
+    nothing is written, and an install that does not end with the poller running takes off all of what it wrote.
+    """
+    import shlex
+    from .storage import ReplacedNotDurable, replace_file_durably
+    # The program is one a scheduler can start, as the watchdog's jobs name theirs (SAFE-REMOVE-2).
+    argv = _scheduled_argv("polyctl", ("bin", "polyctl"), "polyctl")
+    if argv is None:
+        return _schedule_refused(["polyctl"])
+    root, service = cfg["root"], unit + ".service"
+    argv = argv + ["-C", root, "telegram", "poll"]
+    refused = f"{C['red']}not installed{C['reset']}: "
+    problem = _systemd_user_problem()
+    if problem:
+        print(f"{refused}no user systemd — {problem}")
+        print("  nothing was written. Any service manager this machine has can keep the poller running: "
+              + shlex.join(argv))
+        return 1
+    log = _job_log("telegram-log", A.project_key(root).lower())
+    # StandardOutput=append: takes a path as it stands, with no escape a line break could be written as.
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in log):
+        print(f"{refused}a unit cannot send output to a path holding a control character: {log!r}")
+        return 1
+    text = SYSTEMD_POLLER_SERVICE.format(
+        description=_systemd_text(f"polyctl telegram poller for {root}"), argv=_systemd_command(argv),
+        path=_systemd_word(f"PATH={_scheduled_path()}", expand=False), log=log.replace("%", "%%"))
+    try:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        replace_file_durably(os.path.join(_systemd_dir(), service), text.encode(UTF8, "surrogateescape"))
+    except ReplacedNotDurable:
+        pass                                    # the unit is in its place, which is all systemd reads
+    except OSError as exc:
+        print(f"{refused}cannot write {_home_relative(os.path.join(_systemd_dir(), service))}: {exc}")
+        return 1
+    # Restarted rather than started: on a reinstall the running poller takes up what the unit says now.
+    failed = None
+    for step in (("daemon-reload",), ("enable", service), ("restart", service)):
+        said, status = _systemctl(*step, merge=True)
+        if status != 0:
+            failed = said.split("\n")[0].strip() or f"systemctl --user {step[0]} " + (
+                "could not be run" if status is None else f"exited {status}")
+            break
+    if failed is None:
+        state = _systemd_states(service)[service]
+        if state != "active":
+            failed = f"{service} is {state or 'not known to the user manager'} after its start"
+    if failed:
+        print(f"{refused}{failed[:240]}")
+        left = _systemd_unschedule(service)
+        print(f"  {C['red']}left{C['reset']} {service}: {left}" if left else
+              f"  {service} was taken off again; what the poller printed, if it ran: {log}")
+        return 1
+    print(f"{C['green']}installed{C['reset']} {service}")
+    print(f"  unit: {_home_relative(os.path.join(_systemd_dir(), service))}")
+    print(f"  log: {log}")
+    print(f"  remove with: polyctl -C {root} telegram uninstall")
+    if _systemd_linger() == "no":
+        print(f"  {C['yellow']}{TELEGRAM_LINGER_ADVICE}{C['reset']}")
+    return 0
+
+
+def _telegram_systemd_uninstall(unit):
+    """Take the poller's service off the user systemd, checked gone; 1 when some of it is left, named."""
+    service = unit + ".service"
+    there = _systemd_there(service)
+    left = _systemd_unschedule(service) if there else None
+    if left:
+        print(f"{C['red']}left{C['reset']} {service}: {left}")
+        return 1
+    print(f"removed {service}" if there else f"{service} is not installed: nothing to remove")
+    return 0
+
+
+def _telegram_systemd_status(unit):
+    """What `polyctl telegram status` says of the poller's service: running, installed but not running, not installed, or
+    that no user systemd answers here, and why."""
+    service = unit + ".service"
+    written = os.path.lexists(_systemd_job(service)[1][0])
+    problem = _systemd_user_problem()
+    if problem:
+        return (f"{C['yellow']}no user systemd{C['reset']} — {problem}; the poller's unit file is "
+                + ("there" if written else "not there"))
+    states = _systemd_states(service)
+    state, running = states[service], _systemd_running(states)
+    if state in ("active", "reloading"):
+        lingers = f" — {TELEGRAM_LINGER_ADVICE}" if written and _systemd_linger() == "no" else ""
+        return f"{C['green']}running{C['reset']}{lingers}" if written else (
+            f"{C['yellow']}running without its unit file{C['reset']} — polyctl telegram uninstall stops it")
+    if running is True:
+        return (f"{C['yellow']}not running now{C['reset']} — systemd says {state}: it is being stopped, or started again "
+                f"after it ended; systemctl --user status {service}")
+    if running is not False:
+        return f"{C['yellow']}unknown{C['reset']} — {running}"
+    if written:
+        return (f"{C['yellow']}installed, not running{C['reset']} — systemd says {state}; polyctl telegram install "
+                "starts it again")
+    return f"{C['dim']}not installed — polyctl telegram install{C['reset']}"
+
+
 def cmd_telegram(cfg, args):
     """Set up, test, or run the phone channel.
 
@@ -492,16 +598,18 @@ def cmd_telegram(cfg, args):
         return _serve("telegram", cfg, ["--once"] if args.once else [])
 
     scheduler = _scheduler()
-    if scheduler != "launchd" and args.action in ("install", "uninstall", "status"):
-        # The poller is a launchd job, and only macOS has launchd. On Windows these printed success and did nothing
-        # (#71); on Linux install wrote into a ~/Library/LaunchAgents that is not there and asked for launchctl,
-        # uninstall said it had removed the job, and status sent the person to install (LEADS-SECRETS).
+    unit = _systemd_unit(SYSTEMD_POLLER, A.project_key(cfg["root"])) if scheduler == "systemd" else None
+    if scheduler not in ("launchd", "systemd") and args.action in ("install", "uninstall", "status"):
+        # The poller is a launchd job, or a systemd service on Linux (FAB-791). On Windows, which has neither, these
+        # printed success and did nothing (#71).
         print(f"{C['yellow']}refused{C['reset']}: the telegram poller is scheduled with launchd, which "
               + TELEGRAM_POLLER_ELSEWHERE.get(scheduler, f"{sys.platform} does not have; keep `polyctl telegram poll` "
                                                          "running with its own service manager instead"))
         return 1
 
     if args.action == "uninstall":
+        if unit:
+            return _telegram_systemd_uninstall(unit)
         _launchctl("bootout", _launchd_domain(label))
         p = os.path.join(A.HOME, "Library", "LaunchAgents", label + ".plist")
         if os.path.exists(p):
@@ -513,6 +621,8 @@ def cmd_telegram(cfg, args):
         if not c:
             print(f"{C['red']}No config{C['reset']} — run polyctl telegram setup first")
             return 1
+        if unit:
+            return _telegram_systemd_install(cfg, unit)
         # The program is one a scheduler can start, as the watchdog's jobs name theirs: never this process's
         # argv[0], which under `python -m polyctl` is a module file launchd cannot run (SAFE-REMOVE-2).
         argv = _scheduled_argv("polyctl", ("bin", "polyctl"), "polyctl")
@@ -546,6 +656,9 @@ def cmd_telegram(cfg, args):
                                 f"{C['red']}missing{C['reset']} — polyctl telegram setup"))
     if c:
         print(f"chats allowed   {len(c['chats'])}")
+    if unit:
+        print("poller          " + _telegram_systemd_status(unit))
+        return 0
     print("poller          " + (f"{C['green']}running{C['reset']}"
                                 if _launchd_listed(label) else
                                 f"{C['dim']}not installed — polyctl telegram install{C['reset']}"))

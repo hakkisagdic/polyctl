@@ -171,7 +171,8 @@ def _gitignore_without_polyctl(root):
 
 
 # The jobs `polyctl watchdog install` and `polyctl telegram install` schedule for a project (SAFE-REMOVE). Windows
-# has no telegram task of polyctl's: `polyctl telegram install` refuses there. Linux's are SYSTEMD_JOBS, below.
+# has no telegram task of polyctl's: `polyctl telegram install` refuses there. Linux's are SYSTEMD_JOBS and the poller's
+# service, below.
 LAUNCHD_JOBS = ("watchdog", "doctor", "telegram")
 WINDOWS_TASKS = ("watchdog", "doctor")
 # How long a job taken off may take to leave `launchctl list`, or to stop being active in a user
@@ -212,9 +213,11 @@ def _scheduler():
 #
 # Each job `polyctl watchdog install` schedules is two units in the user's own unit directory: a oneshot
 # service that runs it once, and a timer that starts the service. Nothing here needs root: the units
-# are the user's, run by the user's manager, and asked for with `systemctl --user`.
+# are the user's, run by the user's manager, and asked for with `systemctl --user`. The phone channel's
+# poller, which `polyctl telegram install` sets up, runs all the time: it is a service with no timer (FAB-791).
 
 SYSTEMD_JOBS = ("watchdog", "doctor")
+SYSTEMD_POLLER = "telegram"
 # Present while systemd is the init system (sd_booted(3)). Without it no manager can hold a unit,
 # whatever a systemctl on PATH answers: a container, or WSL without systemd.
 SYSTEMD_RUNTIME = "/run/systemd/system"
@@ -245,6 +248,26 @@ Environment={path}
 KillMode=process
 StandardOutput=append:{log}
 StandardError=append:{log}
+"""
+
+SYSTEMD_POLLER_SERVICE = """# Written by `polyctl telegram install`; `polyctl telegram uninstall` removes it.
+# The bot's token is not here: the poller reads it from ~/.polyctl/telegram.json.
+[Unit]
+Description={description}
+
+[Service]
+# Started only once the program itself runs, so a program that cannot be started fails the install.
+Type=exec
+ExecStart={argv}
+Environment={path}
+# Started again ten seconds after it ends, whatever ended it, as a launchd job's KeepAlive does.
+Restart=always
+RestartSec=10
+StandardOutput=append:{log}
+StandardError=append:{log}
+
+[Install]
+WantedBy=default.target
 """
 
 SYSTEMD_TIMER = """# Written by `polyctl watchdog install`; `polyctl watchdog uninstall` removes it.
@@ -309,6 +332,21 @@ def _systemd_files(unit):
             os.path.join(_systemd_dir(), "timers.target.wants", unit + ".timer")]
 
 
+def _systemd_job(name):
+    """(its units, its files, the command that takes it off) of a job by the name `_installed_jobs` gives it: a timer
+    and the service it starts, or the poller's service alone, which `enable` links to default.target."""
+    unit, _, kind = name.rpartition(".")
+    if kind == "service":
+        return ([name], [os.path.join(_systemd_dir(), name), os.path.join(_systemd_dir(), "default.target.wants", name)],
+                "polyctl telegram uninstall")
+    return [name, unit + ".service"], _systemd_files(unit), "polyctl watchdog uninstall"
+
+
+def _systemd_kind(name):
+    """What a job of that name is called where jobs are listed."""
+    return "systemd " + name.rpartition(".")[2]
+
+
 def _systemd_word(word, expand=True):
     """One word as systemd reads it back unchanged from ExecStart= or Environment= (systemd.syntax(7)).
 
@@ -329,6 +367,12 @@ def _systemd_word(word, expand=True):
     return '"' + "".join(out) + '"'
 
 
+def _systemd_command(argv):
+    """`argv` as ExecStart= takes it. The program is never expanded as a variable, so a `$` in its path stands as it is:
+    doubled, as in the words after it, it named a file that is not there (FAB-791)."""
+    return " ".join([_systemd_word(argv[0], expand=False), *(_systemd_word(word) for word in argv[1:])])
+
+
 def _systemd_text(text):
     """`text` as a value systemd reads with its specifiers and nothing else, such as Description=.
 
@@ -342,7 +386,7 @@ def _systemd_unit_texts(unit, job, argv, seconds, log, root, path):
     """{file name: text} of the service that runs `argv` once and the timer that starts it every `seconds`."""
     return {unit + ".service": SYSTEMD_SERVICE.format(
                 description=_systemd_text(f"polyctl {job} for {root}"),
-                argv=" ".join(_systemd_word(word) for word in argv),
+                argv=_systemd_command(argv),
                 path=_systemd_word(f"PATH={path}", expand=False), log=log.replace("%", "%%")),
             unit + ".timer": SYSTEMD_TIMER.format(
                 description=_systemd_text(f"polyctl {job} for {root}, every {seconds}s"), seconds=seconds)}
@@ -401,8 +445,8 @@ def _systemd_linger():
     return value if status == 0 and name == "Linger" and value in ("yes", "no") else None
 
 
-def _systemd_unschedule(timer):
-    """Take one job's timer and service off the user systemd and out of its directory; what is left, or None.
+def _systemd_unschedule(name):
+    """Take one job's units off the user systemd and out of its directory; what is left, or None.
 
     Without systemd as the init system nothing can hold them, and their files are all there is to
     remove. With it, the manager is asked to disable and stop them and then whether each is gone:
@@ -413,19 +457,17 @@ def _systemd_unschedule(timer):
     take off - and so they are when no file of theirs is left, since the manager keeps running a
     unit whose files went; that was read as nothing to take off (LEADS-INSTALL). Each is stopped by
     name as well as disabled: a disable finds no unit file to act on once the files went, and its
-    `--now` then stops nothing.
+    `--now` then stops nothing. The poller is a service with no timer, and taken off the same way.
     """
-    unit = timer[:-len(".timer")]
-    service = unit + ".service"
-    files = _systemd_files(unit)
+    units, files, command = _systemd_job(name)
     booted = os.path.isdir(SYSTEMD_RUNTIME)
     if booted:
         problem = _systemd_user_problem()
         if problem:
-            return f"{problem} — take it off from a login session of this user: polyctl watchdog uninstall"
+            return f"{problem} — take it off from a login session of this user: {command}"
         # What these answer is not read: each unit's state afterwards is what decides.
-        _systemctl("disable", "--now", timer)
-        _systemctl("stop", timer, service)
+        _systemctl("disable", "--now", name)
+        _systemctl("stop", *units)
     left = []
     for path in files:
         try:
@@ -437,18 +479,17 @@ def _systemd_unschedule(timer):
         return "; ".join(left) or None
     _systemctl("daemon-reload")
     deadline = time.monotonic() + JOB_GONE_SECONDS
-    states = _systemd_states(timer, service)
+    states = _systemd_states(*units)
     while any(state in SYSTEMD_NOT_GONE for state in states.values()) and time.monotonic() < deadline:
         time.sleep(0.25)
-        states = _systemd_states(timer, service)
+        states = _systemd_states(*units)
     running = _systemd_running(states)
-    if states[timer] in SYSTEMD_NOT_GONE:
-        left.append(f"still {states[timer]} — systemctl --user stop {timer}")
-    if states[service] in SYSTEMD_NOT_GONE:
-        left.append(f"its service still {states[service]} — systemctl --user stop {service}")
+    for unit in units:
+        if states[unit] in SYSTEMD_NOT_GONE:
+            left.append(f"{'' if unit == name else 'its service '}still {states[unit]} — systemctl --user stop {unit}")
     if running is not True and running is not False:
         left.append(f"{running}, so whether it still runs is not known — take it off from a login session of this "
-                    "user: polyctl watchdog uninstall")
+                    f"user: {command}")
     return "; ".join(left) or None
 
 
@@ -498,9 +539,9 @@ def _task_held(name):
     return said[:120] or f"schtasks exit {status}"
 
 
-def _systemd_loaded(unit):
+def _systemd_loaded(unit, kinds=("timer", "service")):
     """Whether the user manager runs one job's timer or service, or is about to: True, False when it says neither
-    does, else why it cannot be asked - a job with no file left.
+    does, else why it cannot be asked - a job with no file left. `kinds` names the units the job has.
 
     The manager keeps a unit it has loaded after its files are gone, a timer running included, until it
     stops; files deleted by hand left one running that `polyctl remove` never looked for (LEADS-INSTALL). A
@@ -511,13 +552,21 @@ def _systemd_loaded(unit):
     """
     if not os.path.isdir(SYSTEMD_RUNTIME):
         return False
-    return _systemd_running(_systemd_states(unit + ".timer", unit + ".service"))
+    return _systemd_running(_systemd_states(*(f"{unit}.{kind}" for kind in kinds)))
+
+
+def _systemd_there(name):
+    """Whether one job, by its name, is there to take off: a file of it is, or the manager runs it or cannot say."""
+    unit, _, kind = name.rpartition(".")
+    if any(os.path.lexists(path) for path in _systemd_job(name)[1]):
+        return True
+    return _systemd_loaded(unit, ("service",) if kind == "service" else ("timer", "service")) is not False
 
 
 def _installed_jobs(key):
     """(kind, name) of each job polyctl scheduled for a project that is there to remove on this platform.
 
-    A user systemd loads polyctl's units from the files `polyctl watchdog install` writes, and keeps one it
+    A user systemd loads polyctl's units from the files its installs write, and keeps one it
     loaded running after they are gone: on Linux a job is there while one of its files is, or
     while the manager runs it. A job its scheduler cannot say it lacks - Task Scheduler, a user
     manager or launchd that does not answer - is there too, so that removing it is tried, and
@@ -528,8 +577,9 @@ def _installed_jobs(key):
         return [("scheduled task", name) for name in (_windows_task(job, key) for job in WINDOWS_TASKS)
                 if _task_held(name) is not False]
     if scheduler == "systemd":
-        return [("systemd timer", unit + ".timer") for unit in (_systemd_unit(job, key) for job in SYSTEMD_JOBS)
-                if any(os.path.lexists(path) for path in _systemd_files(unit)) or _systemd_loaded(unit) is not False]
+        names = [_systemd_unit(job, key) + ".timer" for job in SYSTEMD_JOBS]
+        names.append(_systemd_unit(SYSTEMD_POLLER, key) + ".service")
+        return [(_systemd_kind(name), name) for name in names if _systemd_there(name)]
     return [("launchd job", label) for label in (_launchd_label(job, key) for job in LAUNCHD_JOBS)
             if _launchd_loaded(label) is not False or os.path.lexists(_launchd_plist(label))]
 

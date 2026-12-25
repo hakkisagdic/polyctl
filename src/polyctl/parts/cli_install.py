@@ -222,17 +222,22 @@ def _machine_jobs():
             found += [job for job in _installed_jobs(key) if job not in found]
         return found
     if _scheduler() == "systemd":
-        prefixes, units = tuple(f"polyctl-{job}-" for job in SYSTEMD_JOBS), set()
-        for directory in (_systemd_dir(), os.path.join(_systemd_dir(), "timers.target.wants")):
+        timers, poller, jobs = tuple(f"polyctl-{job}-" for job in SYSTEMD_JOBS), f"polyctl-{SYSTEMD_POLLER}-", set()
+        for directory in (_systemd_dir(), *(os.path.join(_systemd_dir(), f"{target}.target.wants")
+                                            for target in ("timers", "default"))):
             try:
                 names = os.listdir(directory)
             except OSError:
                 continue
-            units |= {name.rpartition(".")[0] for name in names
-                      if name.startswith(prefixes) and name.rpartition(".")[2] in ("service", "timer")}
+            for name in names:
+                unit, _, kind = name.rpartition(".")
+                if name.startswith(timers) and kind in ("service", "timer"):
+                    jobs.add(unit + ".timer")
+                elif name.startswith(poller) and kind == "service":
+                    jobs.add(name)
         for key in sorted(A.project_registry()):
-            units |= {name[:-len(".timer")] for _, name in _installed_jobs(key)}
-        return [("systemd timer", unit + ".timer") for unit in sorted(units)]
+            jobs |= {name for _, name in _installed_jobs(key)}
+        return [(_systemd_kind(name), name) for name in sorted(jobs)]
     try:
         names = os.listdir(os.path.dirname(_launchd_plist(LAUNCHD_NAMESPACE)))
     except OSError:
@@ -507,8 +512,8 @@ def _uninstall_leaves(args, found):
         lines.append(f"the dead man's switch: {pinged} ping URL(s) stop being called with the jobs, and the "
                      "service behind them will alarm — pause the check there")
     if _scheduler() == "systemd":
-        lines.append("systemd: a unit you wrote to run polyctl stays; polyctl's own, the timers `polyctl watchdog install` wrote, "
-                     "are among the jobs above (LINUX-SCHEDULER)")
+        lines.append("systemd: a unit you wrote to run polyctl stays; polyctl's own, the timers `polyctl watchdog install` wrote "
+                     "and the service `polyctl telegram install` wrote, are among the jobs above (LINUX-SCHEDULER)")
     elif A.program_path("systemctl"):
         lines.append("systemd: polyctl schedules no unit of its own here (its jobs are launchd's or Task Scheduler's), "
                      "so a unit you wrote to run polyctl stays")

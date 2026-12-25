@@ -344,7 +344,8 @@ def test_a_user_manager_that_cannot_be_asked_keeps_the_state_of_a_project_whose_
     fake.change(active=[f"{watchdog}.timer"])
     _past_phase_one(root)
 
-    assert cli._installed_jobs(key) == [("systemd timer", f"{watchdog}.timer"), ("systemd timer", f"{doctor}.timer")]
+    assert cli._installed_jobs(key) == [("systemd timer", f"{watchdog}.timer"), ("systemd timer", f"{doctor}.timer"),
+                                        ("systemd service", f"polyctl-telegram-{key.lower()}.service")]
     assert cli.cmd_remove(project, REMOVE) == 1
 
     out = _plain(capsys)
@@ -356,12 +357,14 @@ def test_a_user_manager_that_cannot_be_asked_keeps_the_state_of_a_project_whose_
 @pytest.mark.skipif(os.name == "nt", reason=POSIX_SYSTEMD)
 def test_uninstall_tries_and_names_a_projects_timers_when_the_manager_cannot_be_asked(project, tmp_path, monkeypatch):
     fake = _systemd(tmp_path, monkeypatch, reachable=False)
-    _, watchdog, doctor = _units(A.project_key(project["root"]).lower())
+    key = A.project_key(project["root"]).lower()
+    _, watchdog, doctor = _units(key)
     fake.change(active=[f"{watchdog}.timer"])
 
     jobs = cli._machine_jobs()
 
-    assert jobs == [("systemd timer", f"{doctor}.timer"), ("systemd timer", f"{watchdog}.timer")]
+    assert jobs == [("systemd timer", f"{doctor}.timer"), ("systemd service", f"polyctl-telegram-{key}.service"),
+                    ("systemd timer", f"{watchdog}.timer")]
     assert all("reaches no user manager" in cli._unschedule(name) for _, name in jobs)
 
 
