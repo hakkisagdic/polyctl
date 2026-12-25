@@ -626,6 +626,53 @@ def test_a_log_of_head_git_cannot_read_keeps_the_worktree(project, tmp_path, mon
     assert A._left_detached(root, str(merged)) == [left]
 
 
+@pytest.mark.parametrize("lost", ["deleted", "emptied", "closed"])
+def test_a_log_of_head_that_is_gone_keeps_the_worktree(project, tmp_path, lost):
+    """Git answers with the branch's log then and says nothing: the commit went with the worktree (FAB-5768)."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(merged, "checkout", "-q", "--detach")
+    left = _commit(merged, "left")
+    _git(merged, "checkout", "-q", "merged")
+    [facts] = [fact for fact in A.worktree_facts(root, project) if fact["branch"] == "merged"]
+    log = merged / _git(merged, "rev-parse", "--git-path", "logs/HEAD")
+    if lost == "deleted":
+        log.unlink()
+    elif lost == "emptied":
+        log.write_bytes(b"")
+    else:
+        log.chmod(0)
+        if os.access(log, os.R_OK):
+            pytest.skip("this user reads a file closed to it")
+
+    with pytest.raises(RuntimeError, match="log of HEAD is lost"):
+        A.prune_worktree(root, facts, apply=True)
+    assert merged.exists() and _git(merged, "cat-file", "-t", left) == "commit"
+
+    _git(root, "config", "core.logAllRefUpdates", "false")      # the person keeps no such log at all
+    assert A._left_detached(root, str(merged)) == []
+
+
+def test_a_worktree_without_a_commit_has_no_log_to_ask(project, tmp_path):
+    """An orphan branch before its first commit: git names no HEAD to read a log of, and there is none."""
+    unborn = tmp_path / "unborn"
+    subprocess.run(["git", "init", "-q", str(unborn)], check=True)
+
+    assert A._left_detached(str(unborn), str(unborn)) == []
+
+
+def test_a_commit_git_has_deleted_since_is_passed_over(project, tmp_path):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(merged, "checkout", "-q", "--detach")
+    gone = _commit(merged, "gone")
+    _git(merged, "checkout", "-q", "merged")
+    common = Path(_git(merged, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    (common / "objects" / gone[:2] / gone[2:]).unlink()
+
+    assert A._left_detached(root, str(merged)) == []
+
+
 def test_marks_git_cannot_list_keep_the_worktree(project, tmp_path, monkeypatch):
     root = project["root"]
     merged = _merged(root, tmp_path)

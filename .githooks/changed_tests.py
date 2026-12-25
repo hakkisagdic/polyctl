@@ -248,7 +248,7 @@ def touched(lines):
     texts = test_texts()
     critical = critical_among(texts)
     default = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").strip().partition("/")[2]
-    chosen, reasons, left = set(critical), [], []
+    chosen, reasons, left, gone = set(critical), [], [], []
     words = collections.defaultdict(set)        # what a test may name -> the changed files it speaks for
     pushed = set()
     lines = [line for line in lines if line.strip()]
@@ -267,11 +267,16 @@ def touched(lines):
         for base, tip in found:
             for status, path in changes(base, tip):
                 pushed.add(path)
-                if status != "D" and not os.path.isfile(path):
+                if EVERY_TEST.search(path):
+                    reasons.append(f"{path} changed, and every test may move with it")
+                elif status != "D" and not os.path.isfile(path):
                     reasons.append(f"{path} is pushed and is no file in this checkout")
                 elif path in texts:
                     chosen.add(path)
                     continue
+                elif status == "D" and re.fullmatch(r"tests/test_\w+\.py", path) \
+                        and CRITICAL.search(git("show", f"{base}:{path}")[:4000]):
+                    gone.append(path)
                 if path.endswith(".md") or path.startswith("docs/"):
                     chosen.update(test for test in texts if test.startswith("tests/test_docs_"))
                 names = names_touched(base, tip, path) if path.startswith("src/") and path.endswith(".py") else ()
@@ -288,6 +293,8 @@ def touched(lines):
             spoken |= words[word]
         elif holding[word]:
             common.append(f"{word} ({len(holding[word])})")
+    if gone:
+        left.append("a critical test file is deleted, and nothing runs in its place: " + listed(sorted(set(gone))))
     if common:
         left.append(f"past {TOUCHED_CAP} files, so not run for these names (test files that hold each): " + listed(common))
     silent = sorted(path for path in pushed - spoken if not re.fullmatch(r"tests/test_\w+\.py|docs/.*|.*\.md", path))
