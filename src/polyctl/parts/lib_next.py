@@ -75,7 +75,7 @@ def next_project_key(root):
         return mine
     held = {name.lower() for name, row in known.items()
             if row.get("root") != real and os.path.isdir(os.path.join(row["root"], ".polyctl"))}
-    return _select_project_key(real, base, held)
+    return _select_project_key(real, base, held, require_usable_base=True)
 
 
 def next_index_candidate(root):

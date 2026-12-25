@@ -24,6 +24,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 - The undo of `polyctl -g projects forget` brings the row back under its recorded key and registration time; before, a project whose key had a collision suffix came back under another key and its fields were lost or written to another project (FAB-4759).
 - `conform_adapter` accepts an optional `wait` timeout in seconds (default 30) and reports a timed-out harness run as `the harness timed out after <N> s` instead of the raw exception object, so tests running under heavy load can pass a generous wait while real runs keep the 30 s cap and logs distinguish timeouts from harness errors (FAB-5511).
+- A project folder named `--` is registered under `--` plus eight hex digits from its path on first use too, as `projects add` and `adopt` do, so its key can be given to every command. A `--` key an older release recorded stays until `polyctl -g projects forget -- --` removes it, and the undo of that brings the project back under the new key with its fields (FAB-4759).
 
 ## [0.8.2] - 2026-12-11
 
