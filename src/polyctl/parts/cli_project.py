@@ -464,7 +464,12 @@ def _init_tier_hints(args, root=None):
     lines = [f"{C['dim']}or, at init:{C['reset']}"]
     if other and other != profile:
         lines.append(f"polyctl init --profile {other}   a reviewer of another model family: the strongest tier")
-    lines.append(f"{base} --review-tier same-family --by <name>   another model of the same family, labeled "
+    # An adapter whose two models are one, as Codex's are, needs another named: the command as it stood is refused as the
+    # implementer's own model, and this line named it again (FAB-5241).
+    models = _models(args.implementer) if getattr(args, "implementer", None) and not profile else {}
+    named = " --reviewer-model <another model>" if models.get("review") and models["review"] == (
+        getattr(args, "model", None) or models.get("default")) else ""
+    lines.append(f"{base} --review-tier same-family --by <name>{named}   another model of the same family, labeled "
                  "weaker independence; a person opts in, on the record")
     lines.append(f"{base} --review-tier person   no model reviewer: a person reviews each candidate with "
                  "polyctl person-review --by <name>")
@@ -2055,17 +2060,24 @@ def cmd_source(cfg, args):
     if not files:
         print(f"{C['dim']}Nothing in .polyctl/inbox/ to import.{C['reset']}")
         return 0
-    admitted, held, refused, done = [], 0, 0, []
+    admitted, held, refused, unread, done = [], 0, 0, 0, []
     with A.BoardEdit(root, hold=True) as edit:
         for f in files:
+            # A file passed over stays where it is and the import exits 1: it exited 0, and whatever ran it took a pull
+            # that brought nothing for one that was imported (FAB-851).
             try:
-                doc = json.load(open(f, encoding=UTF8))
+                with open(f, encoding=UTF8) as fh:
+                    doc = json.load(fh)
+                if not isinstance(doc, dict) or not isinstance(doc.get("items", []), list):
+                    raise ValueError("it is no object with a list of items")
             except Exception as e:
                 print(f"{C['red']}skip{C['reset']} {os.path.basename(f)}: unreadable ({e})")
+                unread += 1
                 continue
             err = A.binding_error(root, doc.get("bound_root"))
             if err:
                 print(f"{C['red']}REFUSED{C['reset']} {os.path.basename(f)}: {err}")
+                unread += 1
                 continue
             # Each text a board line carries is one line, as `polyctl board add` writes it: a tracker item's title is
             # anyone's text, and a line break in it wrote items and sections of its own into the board, an
@@ -2116,8 +2128,9 @@ def cmd_source(cfg, args):
         os.rename(f, f + ".imported")
     print(f"{C['green']}{len(admitted)} admitted{C['reset']} to queued · "
           f"{C['yellow']}{held} held{C['reset']} in inbox (no acceptance boundary)"
-          + (f" · {C['red']}{refused} refused{C['reset']}" if refused else ""))
-    return 1 if refused else 0
+          + (f" · {C['red']}{refused} refused{C['reset']}" if refused else "")
+          + (f" · {C['red']}{unread} pull file(s) not imported{C['reset']}, kept in .polyctl/inbox/" if unread else ""))
+    return 1 if refused or unread else 0
 
 
 def _source_item_problem(iid, texts):

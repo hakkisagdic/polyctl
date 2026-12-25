@@ -385,6 +385,169 @@ def test_prune_says_which_review_folder_name_it_does_not_copy(project, tmp_path,
     assert (tmp_path / "reviews" / "R-1.md").read_bytes() == b"outside the worktree\n"
 
 
+def _commit(tree, name):
+    _put(Path(tree), f"{name}.txt", b"committed late\n")
+    _git(tree, "add", f"{name}.txt")
+    _git(tree, "commit", "-q", "-m", name)
+    return _git(tree, "rev-parse", "HEAD")
+
+
+def _at_look(monkeypatch, tree, look, act):
+    """Run `act` once prune has looked for uncommitted changes in `tree` for the `look`th time since the facts."""
+    seen, dirty = [], A.product_dirty
+
+    def product_dirty(path, *args, **kwargs):
+        out = dirty(path, *args, **kwargs)
+        if os.path.realpath(path) == os.path.realpath(tree):
+            seen.append(path)
+            if len(seen) == look:
+                act()
+        return out
+    monkeypatch.setattr(A, "product_dirty", product_dirty)
+
+
+@pytest.mark.parametrize("look", [1, 2])
+def test_a_commit_made_before_the_worktree_goes_keeps_it(project, tmp_path, monkeypatch, capsys, look):
+    """FAB-5768: prune archived the tip it had read, removed the worktree and deleted the branch with the new commit."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    [fact] = [fact for fact in A.worktree_facts(root, project) if fact["branch"] == "merged"]
+    late = []
+    _at_look(monkeypatch, merged, look, lambda: late.append(_commit(merged, "late")))
+
+    with pytest.raises(RuntimeError, match="keep the worktree and look again"):
+        A.prune_worktree(root, fact, apply=True)
+
+    assert merged.exists() and _git(root, "rev-parse", "merged") == late[0]
+    # Facts read before a commit are no permission to delete it either.
+    with pytest.raises(RuntimeError, match="the branch merged moved since polyctl read it"):
+        A.prune_worktree(root, fact, apply=True)
+    assert merged.exists() and _git(root, "rev-parse", "merged") == late[0]
+
+
+def test_a_branch_that_moves_while_its_worktree_is_removed_stays(project, tmp_path, monkeypatch):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    late = _commit(root, "elsewhere")
+    [fact] = [fact for fact in A.worktree_facts(root, project) if fact["branch"] == "merged"]
+    cleanup = A._git_worktree_cleanup
+
+    def then_move(where, *args):
+        out = cleanup(where, *args)
+        if args[0] == "prune":
+            _git(root, "update-ref", "refs/heads/merged", late)
+        return out
+    monkeypatch.setattr(A, "_git_worktree_cleanup", then_move)
+
+    with pytest.raises(RuntimeError, match="the branch stays"):
+        A.prune_worktree(root, fact, apply=True)
+
+    assert not merged.exists() and _git(root, "rev-parse", "merged") == late
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_commit_on_no_branch_stays_reachable(project, tmp_path, capsys, gone):
+    """FAB-5768: a detached worktree's commits went with it, on no ref."""
+    import shutil
+    root = project["root"]
+    tree = tmp_path / "detached"
+    _git(root, "worktree", "add", "-q", "--detach", str(tree))
+    head = _commit(tree, "only-here")
+    if gone:
+        shutil.rmtree(tree)
+    else:
+        with open(os.path.join(root, ".polyctl", "board.md"), "a", encoding="utf-8") as fh:
+            fh.write(f"\n## rejected\n- [ABN] an abandoned slice · worktree: {tree}\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=False)) == 0
+    assert f"would: keep the detached commit {head[:12]} at refs/polyctl/archive/detached/" in capsys.readouterr().out
+    assert _git(root, "for-each-ref", "refs/polyctl/archive/") == ""
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not tree.exists() and len(A.worktree_list(root)) == 1
+    assert _git(root, "for-each-ref", "--format=%(objectname)", "refs/polyctl/archive/detached/") == head
+
+
+@pytest.mark.parametrize("setting", ["reviews", "mailbox"])
+def test_a_name_the_dirty_check_reads_and_prune_cannot_copy_by_keeps_the_worktree(project, tmp_path, capsys, setting):
+    """FAB-5768: `a/../rev2` passed the dirty check as `rev2`, was refused as a name to copy, and went uncopied."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _configure(project, **{setting: "a/../rev2"})
+    _put(merged, "rev2/R-1.md", b"VERDICT: APPROVED\n")
+
+    for yes in (False, True):
+        assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=yes)) == 1
+        out = capsys.readouterr().out
+        assert "stopped: rev2 holds files no commit has" in out
+        assert f"write {setting} as rev2 in .polyctl/config.json" in out
+        assert (merged / "rev2" / "R-1.md").exists() and _archive_hits(root, "worktree-*") == []
+
+    # Written as advised, it is archived.
+    _configure(project, **{setting: "rev2"})
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert not merged.exists() and _archived(root) == {"rev2/R-1.md": b"VERDICT: APPROVED\n"}
+
+
+def test_such_a_name_for_a_folder_prune_archives_anyway_stops_nothing(project, tmp_path):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _configure(project, mailbox="a/../agent-mail")
+    _put(merged, "agent-mail/note.md", b"a message\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists() and _archived(root) == {"agent-mail/note.md": b"a message\n"}
+
+
+def test_a_review_name_that_is_a_file_is_archived(project, tmp_path):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _configure(project, reviews="reviews.md")
+    _put(merged, "reviews.md", b"VERDICT: APPROVED\n")
+    assert A.product_dirty(str(merged), project) == []
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists() and _archived(root) == {"reviews.md": b"VERDICT: APPROVED\n"}
+
+
+def test_a_harness_file_git_ignores_is_archived(project, tmp_path):
+    root = project["root"]
+    _put(Path(root), ".claude/settings.json", b"{}\n")
+    _git(root, "add", "-f", ".claude/settings.json")
+    _git(root, "commit", "-q", "-m", "settings")
+    merged = _merged(root, tmp_path)
+    _ignore(root, ".claude/settings.local.json")
+    _put(merged, ".claude/settings.local.json", b"only here\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists() and _archived(root)[".claude/settings.local.json"] == b"only here\n"
+
+
+def test_prune_names_what_git_ignores_and_nothing_archives(project, tmp_path, capsys):
+    """FAB-5768: an ignored `.env` holds no worktree back and went with it, and nothing said so."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    for pattern in (".env", "build/", "*.log", "agent-mail/"):
+        _ignore(root, pattern)
+    _put(merged, ".env", b"NAME=a-value-nobody-prints\n")
+    _put(merged, "build/out.bin", b"x")
+    _put(merged, "agent-mail/note.md", b"archived\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=False)) == 0
+    out = capsys.readouterr().out
+    assert "would: delete what git ignores, archived nowhere: .env, build/\n" in out and "a-value" not in out
+
+    for index in range(12):
+        _put(merged, f"{index:02}.log", b"x")
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    out = capsys.readouterr().out
+    assert "done: delete what git ignores, archived nowhere: .env, 00.log" in out and "08.log and 4 more\n" in out
+    assert not merged.exists()
+
+
 def test_the_doctor_names_worktrees_that_may_go_with_their_size(project, tmp_path):
     root = project["root"]
     _worktree(root, tmp_path, "landed")

@@ -25,10 +25,20 @@ def _scheduled_path():
     return os.pathsep.join(keep)
 
 
+def _plist_text(value):
+    """A value as the text of a plist's <string>: a path holding `&` or `<` broke the file, and launchd refused it."""
+    from xml.sax.saxutils import escape
+    return escape(str(value))
+
+
+def _plist_words(argv):
+    """An argument vector as the <string> elements of a plist's <array>."""
+    return "".join(f"<string>{_plist_text(word)}</string>" for word in argv)
+
+
 def _launchd_path():
     """The PATH a launchd job runs with, escaped as the text of a plist's <string>."""
-    from xml.sax.saxutils import escape
-    return escape(_scheduled_path())
+    return _plist_text(_scheduled_path())
 
 
 def _launchctl(*args, merge=False):
@@ -82,6 +92,43 @@ def _launchd_loaded(label):
     if status != 0:
         return "launchctl could not be run" if status is None else f"launchctl list exited {status}"
     return any(line.rsplit("\t", 1)[-1].strip() == label for line in said.split("\n"))
+
+
+def _launchd_schedule(label, text):
+    """Write one job's plist and load it; None once launchd holds this one, else why it does not (FAB-851).
+
+    bootout is asynchronous: a bootstrap issued before the old job is fully gone fails with
+    "5: Input/output error" and leaves nothing loaded - a reinstall that silently uninstalled. So a
+    bootstrap that failed is tried again once the label had time to clear, and only one that
+    launchctl says it did counts: the label may still be listed for the job on its way out, or for one
+    bootout could not remove, which goes on running what it was installed with.
+    """
+    plist = _launchd_plist(label)
+    os.makedirs(os.path.dirname(plist), exist_ok=True)
+    with open(plist, "w", encoding=UTF8) as fh:         # closed before launchd is asked to read it
+        fh.write(text)
+    _launchctl("bootout", _launchd_domain(label))
+    for attempt in range(5):
+        if _launchd_loaded(label) is True:
+            time.sleep(1)
+        said, status = _launchctl("bootstrap", _launchd_domain(), plist, merge=True)
+        if status is None:
+            return "launchctl could not be run"
+        if status == 0:
+            held = _launchd_loaded(label)
+            return None if held is True else (held or said.strip()[:120]
+                                              or "launchctl reported no error, and does not list it")
+        if attempt < 4:
+            time.sleep(1 + attempt)
+    return said.strip()[:120] or f"launchctl bootstrap exited {status}"
+
+
+def _launchd_not_loaded(label, problem):
+    """Say that a job is not running, and the command that loads it."""
+    import shlex
+    print(f"{C['red']}NOT LOADED{C['reset']} {label}: {problem} — run: launchctl bootstrap gui/$(id -u) "
+          f"{shlex.quote(_launchd_plist(label))}")
+
 
 PLIST_CMD = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

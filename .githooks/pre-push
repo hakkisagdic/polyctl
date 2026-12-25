@@ -14,7 +14,10 @@ case $? in
   0)
     case $scan in */*|*\\*) ;; *) scan=./$scan ;; esac
     if [ ! -f "$scan" ] || [ ! -x "$scan" ]; then
-      echo "pre-push: hooks.privateScan names no program that can run: $scan; push refused" >&2
+      # The whole value is one path, which may hold a space, and is never split into a command and its arguments.
+      hint=
+      case $scan in *[[:space:]]*) hint="; it is read as one path with no arguments, so put those in a script it names" ;; esac
+      echo "pre-push: hooks.privateScan names no program that can run: $scan$hint; push refused" >&2
       exit 1
     fi
     if ! printf '%s' "$input" | "$scan" "$@"; then

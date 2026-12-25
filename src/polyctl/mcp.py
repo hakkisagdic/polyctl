@@ -33,6 +33,7 @@ tool has one access class, `read`, `write` or `run`. `--no-read` and `--no-write
 
 JSON-RPC 2.0 over stdio, standard library only.
 """
+import contextlib
 import json
 import math
 import os
@@ -1343,6 +1344,11 @@ def call(name, args, cfg, allow_verify, role=None, project_scope=None, closed=()
                            + (["-p", args["profile"]] if args.get("profile") else []),
                            capture_output=True, text=True, encoding=UTF8, errors="replace", timeout=3600,
                            cwd=A.self_child_cwd(), env=A.self_child_env())
+        if "read" in closed:
+            # What a gate prints quotes the project, and the record names its files: a server that reads nothing
+            # out says only how the run ended (FAB-792).
+            return _attach_project({"exit": r.returncode, "note": f"{CLOSING_FLAGS['read']} keeps back the gates' output "
+                                    "and the record; polyctl verify prints them"}, project_name, project_scope)
         return _attach_project({"exit": r.returncode, "output": (r.stdout or r.stderr)[-4000:],
                                 "record": A.latest_verification(root)},
                                project_name, project_scope)
@@ -1508,7 +1514,10 @@ def main():
                     elif method == "tools/call":
                         p = params if isinstance(params, dict) else {}
                         args = p.get("arguments") if isinstance(p.get("arguments"), dict) else {}
-                        payload = call(p.get("name"), args, cfg, allow_verify, role, project_scope, closed)
+                        # stdout is the protocol: the watchdog's dry cycle prints each line it decides, and a client
+                        # read those as broken messages. They go to stderr, which it keeps as its log (FAB-792).
+                        with contextlib.redirect_stdout(sys.stderr):
+                            payload = call(p.get("name"), args, cfg, allow_verify, role, project_scope, closed)
                         # Ride along on whatever the agent called. MCP has no way to push,
                         # so the next best thing is to attach the message to the next
                         # response it asks for — which costs nothing and arrives sooner

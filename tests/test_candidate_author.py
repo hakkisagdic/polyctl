@@ -736,6 +736,85 @@ def test_no_agents_statement_lets_the_implementers_family_catch_up_its_own_range
     assert "it declares the author's model family (qwen)" in out and len(A.open_waivers(root)) == 1
 
 
+def test_only_in_a_matrix_does_a_grant_of_a_session_nobody_knows_wait_for_a_person(project):
+    """The implementer role stands in for the family such a grant did not record, but a matrix takes one from its
+    bindings alone."""
+    role = {"adapter": "qwen", "family": "qwen", "declared": "qwen", "model": "m"}
+    recorded = {"role": None, "family": None, "held": [role],
+                "claimed": {"authors": [{"family": "openai"}], "stated_by": [{"implementer": role}]}}
+    item = {"author": recorded, "grant": "C-1"}
+    assert cli._range_families(cli._catchup_author(item, None)) == ["openai", "qwen"]
+    assert cli._range_families(cli._catchup_author(item, None, strict=True)) == []
+    named = {"family": "deepseek", "by": "A. Person", "user": "ada", "interactive": True}
+    assert cli._range_families(cli._catchup_author(item, named, strict=True)) == ["deepseek", "openai"]
+    landed = {"author": dict(recorded, family="qwen"), "grant": "C-1"}
+    assert cli._range_families(cli._catchup_author(landed, None, strict=True)) == ["openai", "qwen"]
+
+
+def test_no_reviewer_starts_on_a_range_whose_author_is_not_established(project, tmp_path, monkeypatch, capsys):
+    """`polyctl catchup` passes such a range over; the review itself refuses it too, in a capability matrix as well."""
+    root = project["root"]
+    _repo_with_change(root)
+    _commits(root)
+    unnamed = {"grant": "C-1", "family": None, "claimed": {"authors": [{"family": "openai"}], "stated_by": []}}
+    cfg, (anthropic,) = _reviewers(project, tmp_path, "anthropic")
+    for each in (cfg, _strict_config(project)):
+        monkeypatch.setattr(cli, "_invoke_reviewer_chain", lambda *a, **kw: pytest.fail("a reviewer started"))
+        assert _review(each, commits="HEAD~1..HEAD", author=unnamed)[0] == 2
+        assert "is not established" in _plain(capsys) and _rows(root) == []
+    assert not anthropic.exists()
+
+
+def test_the_role_a_waived_grant_is_given_under_is_held_to_as_well(project, tmp_path, monkeypatch, capsys):
+    """Another role lands it, so the grant's own family is not the implementer's: only what it held says who that was."""
+    root = project["root"]
+    _repo_with_change(root)
+    cfg, _ = _reviewers(project, tmp_path, "openai")
+    A.state_authors(root, cfg, A.index_candidate(root), [{"family": "deepseek"}],
+                    implementer={"adapter": "kiro", "family": "google", "declared": "google", "model": "m"})
+    authorship = cli._candidate_authorship(cfg, A.index_candidate(root))
+    author = {"grant": "C-1", "family": "anthropic", "held": cli._held_at_grant(cfg, authorship),
+              "claimed": {"authors": authorship["authors"], "stated_by": authorship["stated_by"]}}
+    assert cli._range_families(author) == ["anthropic", "deepseek", "google", "qwen"]
+
+
+def test_a_role_put_aside_for_the_statement_still_shows_as_a_contradiction(project, tmp_path, monkeypatch, capsys):
+    root = project["root"]
+    _repo_with_change(root)
+    cfg, _ = _reviewers(project, tmp_path, "deepseek")
+    aside = {"adapter": "kiro", "model": "m", "family": "google"}
+    A.state_authors(root, cfg, A.index_candidate(root), [{"family": "openai"}],
+                    implementer=cli._implementer_now(dict(cfg, implementer=aside)))
+    unnamed = _write(root, dict(cfg, implementer={"adapter": "kiro", "model": "m"}))
+    assert cli._candidate_authorship(unnamed, A.index_candidate(root))["contradicts"] == [
+        {"role": "implementer", "harness": "kiro", "family": "google"}]
+
+
+def test_two_roles_with_no_model_named_are_not_taken_for_one(project):
+    held = {"adapter": "kiro", "family": None, "declared": None, "model": None, "engines": [], "actor": None}
+    named = dict(held, family="qwen", declared="qwen")
+    assert cli._named_since([held], [named]) == [held]
+    assert cli._named_since([dict(held, model="m")], [dict(named, model="m")]) == [dict(named, model="m")]
+
+
+def test_a_range_header_names_one_family_once_under_its_two_names():
+    claimed = {"authors": [{"family": "openai"}], "stated_by": [
+        {"implementer": {"adapter": "kiro", "family": "claude", "declared": "claude", "model": "m"}}]}
+    line = cli._author_line({"grant": "C-1", "family": "claude", "role": "implementer", "claimed": claimed})
+    assert line.startswith("claude, recorded by grant C-1") and "the implementer role's" not in line
+
+
+def test_a_matrix_that_does_not_resolve_takes_no_statement(project, monkeypatch, capsys):
+    root = project["root"]
+    _repo_with_change(root)
+    cfg = _strict_config(project)
+    broken = json.loads(json.dumps(cfg))
+    broken["capability_matrix"]["version"] = 99
+    assert _review(broken, "openai")[0] == 2 and "the capability matrix does not resolve" in _plain(capsys)
+    assert A.author_statements(root) == []
+    assert _review(cfg, "review-family")[0] == 0
+
+
 def test_a_person_names_the_family_of_a_range_as_before(project, tmp_path, monkeypatch, capsys):
     root = project["root"]
     cfg, qwen = _landed_under_a_waiver(project, tmp_path, monkeypatch, capsys, "openai", role=None)

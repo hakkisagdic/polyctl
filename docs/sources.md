@@ -102,7 +102,8 @@ silent failure into a visible one.
 ## One source, one repository
 
 `bound_root` in both the config and every pull file must match the project the
-import runs in, or the import is refused.
+import runs in, or the import is refused. A pull file bound to another project, or one that cannot be
+read, stays in `.polyctl/inbox/`; the other files are imported, and the import exits 1.
 
 Without the check, a tracker feeding project A can put an item on project B's
 board, and an agent that grinds boards without reading URLs implements it in the

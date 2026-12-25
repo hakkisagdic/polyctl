@@ -355,6 +355,45 @@ TOOLS = [
 ]
 
 
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def _drawn_at_random(text):
+    """Whether a word of a URL reads as a token rather than a name: it holds a UUID, or a run of twelve or more letters
+    and digits that changes between digit, capital and small letter as chance does and words do not - three digits
+    or groups of them apart, or a change at every fourth character. `customerSupportAgent2026` and
+    `agent-card.json` read as names. A token of small letters alone does too: nothing tells it from a word."""
+    if _UUID.search(text):
+        return True
+    for run in re.findall(r"[A-Za-z0-9]{12,}", text):
+        kinds = re.findall(r"[0-9]+|[A-Z]+|[a-z]+", run)
+        if sum(kind[0].isdigit() for kind in kinds) >= 3 or len(kinds) - 1 >= max(3, len(run) / 4):
+            return True
+    return False
+
+
+def _url_credentials(url):
+    """What a URL carries that an answer must not echo: its user and password, each value of its query and of a
+    fragment written as one, and a part of its path, or a bare fragment, that reads as a token (`_drawn_at_random`) -
+    each as it is written and percent-decoded."""
+    from urllib.parse import urlsplit, unquote
+    try:
+        parts = urlsplit(url)
+        found = [part for part in (parts.username, parts.password) if part]
+    except ValueError:
+        return set()
+    words = parts.path.split("/")
+    for text in (parts.query, parts.fragment):
+        pairs = [pair.partition("=") for pair in text.split("&")]
+        found += [value for _, sign, value in pairs if sign] + [value.replace("+", " ") for _, sign, value in pairs if sign]
+        words += [name for name, sign, _ in pairs if not sign]
+    for word in words:
+        for shown in {word, unquote(word)}:
+            # `bot<id>:<token>`, a matrix parameter's value: the part alone can be echoed as the whole can.
+            found += [part for part in [shown] + re.split(r"[:;,=]", shown) if _drawn_at_random(part)]
+    return set(found) | {unquote(value) for value in found}
+
+
 def _credentials(reg):
     """Each value a request of the bridge's may carry as a credential, longest first: a variable's value a header names,
     and a credential header's value as it is sent - the machine's file may hold one written out - with each of its
@@ -370,14 +409,8 @@ def _credentials(reg):
             if credential_header(name):
                 sent = VARIABLE.sub(lambda named: os.environ.get(named.group(1), "").strip(), text).strip()
                 found.update([sent] + re.split(r"[\s;,=:&]+", sent) + secret_parts(sent))
-        # A URL can carry one too: its user, its password, a value of its query (`?access_token=...`).
-        from urllib.parse import urlsplit, parse_qsl
-        try:
-            parts = urlsplit(str((agent or {}).get("url") or "") if isinstance(agent, dict) else "")
-            found.update(value for _, value in parse_qsl(parts.query))
-            found.update(part for part in (parts.username, parts.password) if part)
-        except ValueError:
-            pass
+        # A URL can carry one too: its user, its password, a value of its query (`?access_token=...`), a webhook's path.
+        found.update(_url_credentials(str(agent.get("url") or "")) if isinstance(agent, dict) else ())
     # None shorter than CREDENTIAL_MIN is sent (`resolved`), so none such needs hiding, and hiding every few letters
     # would garble the answer.
     return sorted((value for value in found if len(value) >= CREDENTIAL_MIN), key=len, reverse=True)

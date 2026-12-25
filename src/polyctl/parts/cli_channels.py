@@ -621,12 +621,11 @@ def cmd_telegram(cfg, args):
     if args.action == "uninstall":
         if unit:
             return _telegram_systemd_uninstall(unit)
-        _launchctl("bootout", _launchd_domain(label))
-        p = os.path.join(A.HOME, "Library", "LaunchAgents", label + ".plist")
-        if os.path.exists(p):
-            os.remove(p)
-        print(f"removed {label}")
-        return 0
+        there = os.path.lexists(_launchd_plist(label)) or _launchd_loaded(label) is not False
+        problem = _unschedule(label) if there else None
+        print(f"{C['red']}left{C['reset']} {label}: {problem}" if problem else
+              f"removed {label}" if there else f"{label} is not installed: nothing to remove")
+        return 1 if problem else 0
 
     if args.action == "install":
         if not c:
@@ -642,24 +641,23 @@ def cmd_telegram(cfg, args):
         log = os.path.join(A.HOME, ".polyctl", A.project_file_name("telegram-log", A.project_key(cfg["root"]).lower()))
         # KeepAlive rather than StartInterval: long polling holds the connection
         # open, so the job wants restarting when it ends, not running on a clock.
-        plist = os.path.join(A.HOME, "Library", "LaunchAgents", label + ".plist")
-        open(plist, "w", encoding=UTF8).write(
+        problem = _launchd_schedule(
+            label,
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
             '<plist version="1.0"><dict>\n'
-            f'  <key>Label</key><string>{label}</string>\n'
+            f'  <key>Label</key><string>{_plist_text(label)}</string>\n'
             '  <key>ProgramArguments</key>\n'
-            f'  <array>{"".join(f"<string>{word}</string>" for word in argv)}<string>-C</string>'
-            f'<string>{cfg["root"]}</string>\n'
-            '    <string>telegram</string><string>poll</string></array>\n'
+            f'  <array>{_plist_words(argv + ["-C", cfg["root"], "telegram", "poll"])}</array>\n'
             f'  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{_launchd_path()}</string></dict>\n'
             '  <key>KeepAlive</key><true/>\n  <key>RunAtLoad</key><true/>\n'
-            f'  <key>StandardOutPath</key><string>{log}</string>\n'
-            f'  <key>StandardErrorPath</key><string>{log}</string>\n'
+            f'  <key>StandardOutPath</key><string>{_plist_text(log)}</string>\n'
+            f'  <key>StandardErrorPath</key><string>{_plist_text(log)}</string>\n'
             '</dict></plist>\n')
-        _launchctl("bootout", _launchd_domain(label))
-        _launchctl("bootstrap", _launchd_domain(), plist, merge=True)
+        if problem:
+            _launchd_not_loaded(label, problem)
+            return 1
         print(f"{C['green']}installed{C['reset']} {label}")
         return 0
 

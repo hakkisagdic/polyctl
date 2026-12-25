@@ -145,6 +145,25 @@ def test_a_linked_folder_of_the_checkout_leads_no_report_out_of_it(repo, tmp_pat
     assert list((tmp_path / "elsewhere" / "deep").iterdir()) == []
 
 
+def test_a_path_back_out_of_a_linked_folder_is_not_taken_for_this_directory(repo, tmp_path, capsys, monkeypatch):
+    """`reports/..` is the folder above the link's target, and the look for links read it as the checkout itself."""
+    (repo / "clean.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "real").mkdir()
+    (tmp_path / "elsewhere" / "deep").mkdir(parents=True)
+    try:
+        (repo / "reports").symlink_to(tmp_path / "elsewhere" / "deep")
+    except OSError:
+        pytest.skip("no links can be made here")
+    monkeypatch.chdir(repo)
+
+    for path in ("reports/../q.sarif", "real/../reports/../q.sarif", str(repo / "reports" / ".." / "q.sarif")):
+        assert _scan(repo, "--paths", "clean.py", "--sarif", path) == 1
+        assert "reports is a link" in capsys.readouterr().out
+    assert not (tmp_path / "elsewhere" / "q.sarif").exists() and not (repo / "q.sarif").exists()
+
+    assert _scan(repo, "--paths", "clean.py", "--sarif", "real/../q.sarif") == 0 and (repo / "q.sarif").exists()
+
+
 def test_the_secrets_above_cover_every_rule():
     assert [rule_id for rule_id, _, _ in SECRETS] == [rule["id"] for rule in SEC.RULES]
 
@@ -192,6 +211,44 @@ def test_a_scan_that_failed_writes_no_file(repo, tmp_path, capsys, asked, said):
     assert _scan(repo, "--paths", asked, "--sarif", str(out)) == 1
 
     assert said in capsys.readouterr().out and not out.exists()
+
+
+@pytest.mark.parametrize("flag", ["--sarif", "--junit"])
+def test_a_scan_that_failed_leaves_no_earlier_report_that_reads_as_its_own(repo, tmp_path, capsys, flag):
+    (repo / "clean.py").write_text("x = 1\n", encoding="utf-8")
+    out = tmp_path / "out.report"
+    assert _scan(repo, "--paths", "clean.py", flag, str(out)) == 0 and out.exists()
+
+    assert _scan(repo, "--paths", "missing.py", flag, str(out)) == 1
+
+    assert not out.exists() and "earlier report" not in capsys.readouterr().out
+
+
+def test_an_earlier_report_that_could_not_be_replaced_goes_too(repo, tmp_path, capsys, monkeypatch):
+    (repo / "clean.py").write_text("x = 1\n", encoding="utf-8")
+    out = tmp_path / "out.sarif"
+    assert _scan(repo, "--paths", "clean.py", "--sarif", str(out)) == 0
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(sarif, "replace_file_durably", full)
+    assert _scan(repo, "--paths", "clean.py", "--sarif", str(out)) == 1
+
+    assert "No space left on device" in capsys.readouterr().out and not out.exists()
+
+
+def test_what_a_failed_scan_may_not_delete_is_left_and_named(repo, tmp_path, capsys):
+    kept, link = tmp_path / "kept", tmp_path / "out.sarif"
+    kept.write_text("mine\n", encoding="utf-8")
+    try:
+        link.symlink_to(kept)
+    except OSError:
+        pytest.skip("no links can be made here")
+
+    assert _scan(repo, "--paths", "missing.py", "--sarif", str(link)) == 1
+
+    assert "sarif=an earlier report may still be there: " in capsys.readouterr().out
+    assert link.is_symlink() and kept.read_text(encoding="utf-8") == "mine\n"
 
 
 def test_a_file_that_cannot_be_written_is_one_line_and_exit_1(repo, tmp_path, capsys):

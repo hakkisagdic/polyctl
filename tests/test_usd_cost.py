@@ -382,14 +382,32 @@ def test_usd_and_features_are_two_views_of_polyctl_cost_and_not_one(capsys):
 
 def test_each_anthropic_cache_read_is_the_multiple_of_its_input_the_pricing_page_states():
     """A cache hit costs a tenth of the input rate, except where the pricing page's footnotes say otherwise:
-    a fortieth on Claude Fable 5.1 and Claude Mythos 5.1, a twentieth on Claude Opus 5.5 (read 2026-09-28)."""
+    a fortieth on Claude Fable and Mythos 5.1 and 5.2, a twentieth on Claude Opus and Sonnet 5.5 and 5.6 (read
+    2026-12-25)."""
     table, problems = A.price_table()
     assert problems == []
     models = table["vendors"]["anthropic"]["models"]
-    multiple = {"claude-fable-5-1": 0.025, "claude-mythos-5-1": 0.025, "claude-opus-5-5": 0.05}
+    multiple = {**dict.fromkeys(("claude-fable-5-1", "claude-mythos-5-1", "claude-fable-5-2", "claude-mythos-5-2"), 0.025),
+                **dict.fromkeys(("claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6"), 0.05)}
 
     for name, price in models.items():
         assert price["cache_read"] == pytest.approx(price["input"] * multiple.get(name, 0.1)), name
+
+
+def test_the_table_prices_the_current_models_and_none_whose_price_hangs_on_the_prompt():
+    """FAB-851: the table was read in September, and a newer model's tokens had no figure."""
+    table, problems = A.price_table()
+    assert problems == []
+    count = 1_000_000
+    tokens = {(model, None, kind): count for kind in ("input", "output")
+              for model in ("claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "gemini-4-carbon")}
+    estimate = A.usd_estimate(tokens, table)
+    assert {row["model"]: row["usd"] for row in estimate["rows"]} == {
+        "claude-fable-5-2": 48, "claude-opus-5-6": 24, "claude-sonnet-5-6": 12, "gemini-4-carbon": 24}
+    assert set(estimate["vendors"]) == {"anthropic", "google"}
+    # Haiku 5.5, and every GPT-6 model, cost more past a prompt length: one price would be wrong for some requests.
+    for model in ("claude-haiku-5-5", "gpt-6.3-astra"):
+        assert A.usd_estimate({(model, None, "input"): count}, table)["total"] is None
 
 
 def test_a_breakdown_that_holds_only_the_hour_is_not_counted_again_as_five_minutes(project, monkeypatch, tmp_path):

@@ -204,7 +204,32 @@ def test_run_stays_closed_until_allow_verify_and_opens_to_no_role_without_it(pro
     assert closed == {"error": "verify is disabled; start the server with --allow-verify"}
     assert foreign["error"].startswith("polyctl_verify is not one of the reviewer's tools")
     assert not ran
-    assert mcp.call("polyctl_verify", {}, cfg, True, closed=("read", "write"))["output"] == "ran"
+    assert mcp.call("polyctl_verify", {}, cfg, True, closed=("write",))["output"] == "ran"
+
+
+def test_a_server_that_closes_read_says_how_the_gates_ended_and_nothing_they_printed(project, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        returncode=1, stdout="FAIL app.py:3 the project's own line", stderr=""))
+    monkeypatch.setattr(A, "latest_verification", lambda root: {"candidate": {"changed_paths": ["app.py"]}})
+
+    answer = mcp.call("polyctl_verify", {}, dict(project), True, closed=("read",))
+
+    assert answer["exit"] == 1 and "--no-read" in answer["note"]
+    assert "app.py" not in json.dumps(answer) and not {"output", "record"} & set(answer)
+
+
+def test_stdout_holds_the_protocol_and_nothing_a_tool_prints(project, monkeypatch, capsys):
+    """The watchdog's dry cycle printed each line it decided between the replies, and a client reads JSON there."""
+    monkeypatch.setattr(sys, "argv", ["polyctl-mcp", "-C", project["root"], "--role", "implementer"])
+    monkeypatch.setattr(sys, "stdin", iter([json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "polyctl_watchdog", "arguments": {"action": "explain"}}}) + "\n"]))
+
+    assert mcp.main() is None
+
+    captured = capsys.readouterr()
+    [reply] = [json.loads(line) for line in captured.out.splitlines()]
+    trace = json.loads(reply["result"]["content"][0]["text"])["trace"]
+    assert trace and all(line in captured.err for line in trace)
 
 
 @pytest.mark.parametrize("flag", ["--no-wrte", "--no-write=1", "--no-", "--no-run"])

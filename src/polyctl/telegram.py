@@ -125,7 +125,13 @@ def recent_chats(token):
 
 
 def api(cfg, method, **params):
-    url = API.format(token=cfg["token"], method=method)
+    # The setup saves no other, but the file can be edited by hand: a token broken over two lines made urllib refuse the
+    # URL in an error that quoted it, and the poller's log and a notice kept that (FAB-791).
+    token = cfg["token"]
+    if not isinstance(token, str) or not TOKEN_SHAPE.fullmatch(token):
+        return {"ok": False, "error": f"the bot token in {CONF} is not one as @BotFather gives it; polyctl telegram setup "
+                                      "writes it again"}
+    url = API.format(token=token, method=method)
     data = urllib.parse.urlencode(
         {k: (json.dumps(v) if isinstance(v, (dict, list)) else v)
          for k, v in params.items() if v is not None}).encode()
@@ -134,9 +140,9 @@ def api(cfg, method, **params):
                                     timeout=(params.get("timeout") or 10) + 15) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
-        return {"ok": False, "error": f"HTTP {e.code}", "body": e.read()[:200].decode(errors="replace")}
+        return {"ok": False, "error": f"HTTP {e.code}", "body": e.read().decode(errors="replace").replace(token, "<token>")[:200]}
     except Exception as e:
-        return {"ok": False, "error": str(e)[:200]}
+        return {"ok": False, "error": str(e).replace(token, "<token>")[:200]}
 
 
 def send(text, root=None, keyboard=None):

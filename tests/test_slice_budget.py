@@ -22,6 +22,8 @@ from polyctl import lib as A
 from polyctl import settings as S
 from polyctl import watchdog as W
 from tests.scenarios import World
+# What a scenario fakes, kept whole here: the tests of a run's sessions read the stores themselves.
+from tests.test_session_identity import SESSION_PATHS, _claude_session, kiro_workspace_dir
 
 ROOT = Path(__file__).resolve().parent.parent
 REAL_POPEN = subprocess.Popen
@@ -357,6 +359,7 @@ def test_a_budget_blocked_slice_hand_moved_back_to_running_stays_past_its_budget
 
 
 def test_a_per_response_event_after_the_slices_start_in_an_earlier_turn_is_counted(world):
+    _implementer(world, adapter="claude-code", session="s1")            # in the run from its start
     _running(world)
     start = W.budget_start("B8", A.slice_moves(world.root))
     stamp = lambda at: datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
@@ -500,3 +503,105 @@ def test_implementer_blocking_and_restarting_its_own_slice_does_not_reset_its_bu
     assert cli.cmd_slice(world.cfg, argparse.Namespace(action="start", text="B8", why=None, boundary_file=None)) == 0
     assert W.budget_start("B8", A.slice_moves(world.root)) == now
     assert W.slice_budget(world.root, _cfg(world), now=now + 60) is False
+
+
+# ── the run's spend is every session's the implementer held in it (FAB-851) ──
+
+def _implementer(world, **block):
+    """The implementer's block, in the scenario's config and in the file a slice's start reads it from."""
+    world.cfg["implementer"] = dict(block, name="kiro")
+    stored = {key: value for key, value in world.cfg.items() if key != "root"}
+    Path(world.root, ".polyctl", "config.json").write_text(json.dumps(stored), encoding="utf-8")
+
+
+def _hold(world, session, *turns):
+    """The implementer goes on in `session`: its transcript in Kiro's store, and the config naming it."""
+    store = A.load_adapter("kiro")["sessions"]
+    folder = os.path.join(A._home_path(store["dir"]), kiro_workspace_dir(world.root), session)
+    os.makedirs(folder, exist_ok=True)
+    Path(folder, store["meta"]).write_text(json.dumps({store["workspaces"]: [world.root]}), encoding="utf-8")
+    Path(folder, store["transcript"]).write_text(
+        "".join(json.dumps(row) + "\n" for rows in turns for row in rows), encoding="utf-8")
+    _implementer(world, adapter="kiro", session=session)
+    A.session_paths = SESSION_PATHS                         # put back by the world's own monkeypatch
+    return Path(folder, store["transcript"])
+
+
+def _needs(world):
+    return A.board(world.root)["blocked"][0]["notes"]["needs"]
+
+
+def test_a_run_that_went_on_in_another_session_counts_what_both_spent(world):
+    now = time.time()
+    _hold(world, "s-first", _turn(now - 60, (now - 50, 9.0)), _turn(now + 1, (now + 2, 3.0)))
+    _running(world)
+    cfg = _cfg(world, slice_budget_spend=5.0)
+    assert W.slice_budget(world.root, cfg, now=now + 10) is False       # 3 of the run's, 9 of before it
+
+    _hold(world, "s-second", _turn(now + 20, (now + 21, 1.0)))
+    assert A.note_held_session(world.root, world.cfg) is True             # as each watchdog cycle does
+    assert A.note_held_session(world.root, world.cfg) is False
+    _hold(world, "s-third", _turn(now + 30, (now + 31, 2.5)))
+    cfg = _cfg(world, slice_budget_spend=5.0)
+    assert W.slice_budget(world.root, cfg, now=now + 40) is True
+    assert _needs(world) == "budget (spent 6.5 credit of 5)"
+
+
+def test_the_watchdogs_cycle_records_the_session_and_a_dry_one_does_not(world):
+    _hold(world, "s-first", _turn(time.time(), (time.time(), 0.1)))
+    world.cycle()
+    assert A.held_sessions(world.root) == []
+    world.cycle(dry_run=False)
+    assert [row["session"] for row in A.held_sessions(world.root)] == ["s-first"]
+
+
+def test_an_earlier_session_that_cannot_be_read_parks_the_slice_and_says_so(world):
+    now = time.time()
+    first = _hold(world, "s-first", _turn(now + 1, (now + 2, 1.0)))
+    _running(world)
+    _hold(world, "s-second", _turn(now + 20, (now + 21, 1.0)))
+    first.unlink()
+    assert W.slice_budget(world.root, _cfg(world, slice_budget_spend=5.0), now=now + 40) is True
+    assert _needs(world) == "budget (the transcript of an earlier session of the run could not be read)"
+
+
+def test_an_earlier_session_in_another_unit_parks_the_slice_only_when_it_spent_in_the_run(world):
+    now = time.time()
+    # Claude Code records tokens and Kiro credits: the role moved to another harness inside the run.
+    _claude_session(world.root, "s-claude", 3600)
+    _implementer(world, adapter="claude-code", session="s-claude")
+    _running(world)
+    _hold(world, "s-kiro", _turn(now + 20, (now + 21, 1.0)))
+    cfg = _cfg(world, slice_budget_spend=5.0)
+    assert W.slice_budget(world.root, cfg, now=now + 40) is False       # what it wrote was before the run
+
+    _claude_session(world.root, "s-claude", -10)
+    assert W.slice_budget(world.root, cfg, now=now + 40) is True
+    assert _needs(world) == "budget (an earlier session of the run spent in token, and the current one in credit)"
+
+
+def test_a_run_with_no_session_on_record_for_its_start_is_read_only_from_one_that_began_before_it(world):
+    now = time.time()
+    _hold(world, "s-only", _turn(now - 60, (now - 50, 9.0)), _turn(now + 1, (now + 2, 3.0)))
+    _running(world)
+    record = Path(A.project_file(world.root, "held-sessions"))
+    record.unlink()                                         # as a slice an older polyctl started
+    cfg = _cfg(world, slice_budget_spend=5.0)
+    assert W.slice_budget(world.root, cfg, now=now + 10) is False
+
+    _hold(world, "s-later", _turn(now + 20, (now + 21, 1.0)))
+    assert W.slice_budget(world.root, _cfg(world, slice_budget_spend=5.0), now=now + 40) is True
+    assert _needs(world) == "budget (no record of the implementer's session when the run started)"
+
+    record.write_text('{"at": 1, "sess', encoding="utf-8")            # cut short: begun again, never read past
+    assert A.board_move(world.root, "B8", "running", by="person")
+    assert [row["session"] for row in A.held_sessions(world.root)] == ["s-later"]
+
+
+def test_a_slice_started_before_the_implementer_had_a_session_is_not_parked_for_it(world):
+    now = time.time()
+    _implementer(world, adapter="kiro", session="auto")
+    _running(world)
+    assert [(row["session"], row["how"]) for row in A.held_sessions(world.root)] == [(None, "none")]
+    _hold(world, "s-new", _turn(now + 20, (now + 21, 1.0)))
+    assert W.slice_budget(world.root, _cfg(world, slice_budget_spend=5.0), now=now + 40) is False

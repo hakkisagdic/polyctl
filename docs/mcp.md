@@ -174,7 +174,8 @@ polyctl mcp config --no-write      # a client's config for that server
 the class it closes, nor lists `polyctl_verify` unless `--allow-verify` is given. Called by name anyway, a closed tool
 answers `isError: true`, naming the class and the flag, and nothing changes; so it is for a prompt and, with
 `--no-read`, a resource.* The classes and the role narrow each other: a tool is served when its role has it and its
-class is open. `--no-write --allow-verify` is not read-only, since a gate run records its verification. An unknown
+class is open. `--no-write --allow-verify` is not read-only, since a gate run records its verification. With
+`--no-read --allow-verify`, `polyctl_verify` answers the exit status alone: what the gates printed and the record stay back. An unknown
 `--no-` flag stops the server before it answers, so a misspelt one never serves every tool.
 
 `polyctl init` closes no class. A registration that a person restricted stays restricted when `polyctl init` writes
@@ -394,7 +395,10 @@ credential is registered in `~/.polyctl/a2a-agents.json` with its URL and header
 project's file may name it too. What an agent answers is its own text: a credential the
 bridge sent, should an agent echo it in an error, a task or its card, is answered as
 `[credential]`, to the model and in the notice the bridge records - as it was sent, a URL's
-user, password and query values among them, since an agent's URL is answered by its origin
+user, password and query values among them, as written and percent-decoded, and a part of its
+path or fragment that reads as a token (a UUID, or a long run of mixed letters and digits, never a
+name such as `v1` or `support-agent`; one of small letters alone cannot be told from a word, so send
+such a credential in a header), since an agent's URL is answered by its origin
 alone, scheme, host and port - and each of
 its parts, the token after `Bearer` and each value of a `Cookie`. An agent the person gave a
 credential to can still pass it on encoded; that agent is trusted with it, as the threat

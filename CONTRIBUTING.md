@@ -39,7 +39,8 @@ A push that only deletes refs runs no tests.
 Before any of that, the hook runs the program `git config hooks.privateScan` names, if the
 key is set, with the arguments and the standard input git gave the hook. `core.hooksPath`
 points at this repository's hooks, so a pre-push check your machine runs for every
-repository does not run here by itself; that key is how to keep it. The push stops when the
+repository does not run here by itself; that key is how to keep it. The key is the path of one
+program and nothing else: arguments of your own go into a script it names. The push stops when the
 program exits other than 0, and when the key names no file that can be executed. Without
 the key nothing changes.
 
@@ -83,7 +84,7 @@ It runs the whole suite instead, and prints each reason, when:
 - more than 40% of the test files are selected (`AFFECTED_CAP` in `.githooks/changed_tests.py`);
 - `POLYCTL_PREPUSH_ANDON` names a file that exists and does not say polyctl is green. The file is
   JSON: an object with a `state` of `green` or `red`, or one that holds such an object under
-  `polyctl`. Unset, nothing is read;
+  `polyctl`. Unset, nothing is read; a path with no file there stops nothing and is named on standard error;
 - git cannot compare what is pushed, the selection fails, or it is empty.
 
 Most modules of the package import each other, so a change to one of them usually passes the

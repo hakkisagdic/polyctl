@@ -637,6 +637,15 @@ def test_a_failed_install_names_what_it_could_not_take_off_again(tmp_path, monke
     assert "taken off again" not in out
 
 
+def test_what_the_poller_writes_is_the_persons_alone(tmp_path, monkeypatch, poller):
+    """FAB-791: a user manager's umask made the log and the messages from the phone readable by everyone."""
+    _systemd(tmp_path, monkeypatch)
+    assert poller("install")[0] == 0
+
+    service = poller.unit.read_text(encoding="utf-8").split("[Service]\n")[1].split("\n\n[Install]")[0]
+    assert "UMask=0077" in service.splitlines()
+
+
 def test_a_unit_that_cannot_be_written_is_said_and_systemd_is_told_nothing(tmp_path, monkeypatch, poller):
     fake = _systemd(tmp_path, monkeypatch)
     (Path(A.HOME) / ".config").write_text("a file where the folder goes", encoding="utf-8")

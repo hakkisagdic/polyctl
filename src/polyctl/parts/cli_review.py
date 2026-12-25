@@ -2874,7 +2874,8 @@ def _author_line(author):
     if claimed:
         parts.append(f"{', '.join(claimed)}, {_stated_by(author['claimed'])}")
     stated = author.get("stated") if isinstance(author.get("stated"), dict) else {}
-    beside = [family for family in _range_families(author) if family not in claimed + [author.get("family")]]
+    from . import tiers as T
+    beside = [family for family in _range_families(author) if family not in claimed + [T.family_name(author.get("family"))]]
     if beside and not stated.get("family"):
         parts.append(f"{', '.join(beside)}, the implementer role's, held to beside a statement no person made")
     if stated.get("family"):

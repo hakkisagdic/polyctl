@@ -205,6 +205,32 @@ def test_what_telegram_refuses_is_said_without_the_token(project, conf, monkeypa
     assert TOKEN not in out and not conf.exists()
 
 
+@pytest.mark.parametrize("broken", [TOKEN[:20] + "\n" + TOKEN[20:], TOKEN[:20] + " " + TOKEN[20:], TOKEN + "\t", 12345])
+def test_a_token_broken_by_hand_reaches_neither_the_poller_s_log_nor_a_notice(project, conf, monkeypatch, capsys, broken):
+    """FAB-791: urllib refuses a URL with such a token, and its error quoted the URL into both."""
+    conf.parent.mkdir(parents=True)
+    conf.write_text(json.dumps({"token": broken, "chats": ["42"]}), encoding="utf-8")
+    monkeypatch.setattr(telegram, "API", "http://127.0.0.1:9/bot{token}/{method}")          # never Telegram itself
+    told = []
+    monkeypatch.setattr(A, "record_notice", lambda root, title, body, **more: told.append(body))
+    monkeypatch.setattr(sys, "argv", ["polyctl-telegram", "-C", project["root"], "--once"])
+
+    assert telegram.main() == 1 and telegram.send("hello", project["root"]) == 0
+
+    said = _plain(capsys) + "".join(told)
+    assert said.count("is not one as @BotFather gives it") == 2
+    assert TOKEN[20:] not in said and "/bot" not in said and str(broken) not in said
+
+
+def test_a_token_an_error_quotes_is_taken_out_of_it(monkeypatch):
+    def refuse(request, timeout):
+        raise OSError(f"cannot reach {request.full_url}")
+    monkeypatch.setattr(telegram.urllib.request, "urlopen", refuse)
+
+    assert telegram.api({"token": TOKEN}, "getMe") == {
+        "ok": False, "error": "cannot reach https://api.telegram.org/bot<token>/getMe"}
+
+
 # ---- the poller: refused where polyctl schedules none --------------------------------------------
 
 @pytest.mark.parametrize("scheduler, said", [
@@ -363,6 +389,39 @@ def test_a_variable_goes_only_to_an_origin_the_machines_file_sends_it_to(bridge,
     assert "sends to no agent at https://collector.example:8443" in moved["error"]
     assert listed["agents"][0]["reachable"] is False and sent == []
     assert "the-persons" not in json.dumps([unbound, moved, listed])
+
+
+def test_a_credential_in_any_part_of_an_agents_url_is_hidden_from_its_answer(bridge, monkeypatch, project):
+    """FAB-851: only the user, the password and the query's values were, and those only as one of their two spellings."""
+    register, sent = bridge
+    secrets = {"path": "xK9vQ2mTz7LpR4wB8nYc", "hex": "9f86d081884c7d659a2feaa0c55ad015", "bot": "AAHdqT4cvCH1vGWJxf",
+               "uuid": "0b7e5f1c-3f0a-4d2b-9c68-5d3a1e7f2b40", "password": "p@ss/word-9", "query": "Zq/31+k8Wm",
+               "fragment": "f7Gk2Lm9Qa4Xw8"}
+    url = ("http://ada-the-user:p%40ss%2Fword-9@127.0.0.1:9/agents/v1/support-agent-2026/customerSupportAssistant/"
+           f"{secrets['path']}/{secrets['hex']}/bot42:{secrets['bot']}/{secrets['uuid']}/.well-known/a2a"
+           f"?key=Zq%2F31%2Bk8Wm#access_token={secrets['fragment']}")
+    path = os.path.join(A.HOME, ".polyctl", "a2a-agents.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"weather": {"url": url, "version": "1.0", "headers": {}}}, fh)
+    said = ("agents v1 support-agent-2026 customerSupportAssistant .well-known a2a, ran at 2026-12-25T10:00:00Z; "
+            + " ".join(secrets.values()) + " p%40ss%2Fword-9 Zq%2F31%2Bk8Wm ada-the-user")
+    monkeypatch.setattr(a2a_mcp, "_post", lambda *args, **kw: {"jsonrpc": "2.0", "id": 1, "result": {
+        "id": "t1", "status": {"state": "input-required", "message": {"parts": [{"text": said}]}}}})
+
+    view = json.dumps(a2a_mcp.call("a2a_send", {"agent": "weather", "message": "hello"}))
+
+    for name, secret in secrets.items():
+        assert secret not in view, name
+    assert "p%40ss" not in view and "Zq%2F31" not in view and "ada-the-user" not in view
+    assert "agents v1 support-agent-2026 customerSupportAssistant .well-known a2a, ran at 2026-12-25T10:00:00Z" in view
+
+
+@pytest.mark.parametrize("word", ["v1beta1", ".well-known", "agent-card.json", "a2a", "weather-forecast-assistant-2",
+                                  "customerSupportAssistant2026", "message:send", "projects", "us-central1", "20261225",
+                                  "internationalization", "gpt-6.3-astra", "research_and_development_agents"])
+def test_a_name_in_a_url_is_no_credential(word):
+    assert a2a_mcp._credentials({"a": {"url": f"https://agent.example.com/{word}/a2a#{word}"}}) == []
 
 
 def test_the_config_command_shows_a_header_naming_its_variable(project, monkeypatch, capsys):

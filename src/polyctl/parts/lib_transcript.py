@@ -376,10 +376,12 @@ def role_session_paths(cfg, role):
     directory that keeps it. A store that keeps every session in one database has no transcript
     path to name, so what comes back is a `DatabaseTail`: it is the database to a reader that asks
     only whether the transcript exists, and the session to a reader that asks what it says.
+    A pin that is no id but a path names nothing: joined to the store's directory it left it
+    (`pin_refusal`).
     """
     block = cfg.get(role) if isinstance(cfg.get(role), dict) else {}
     sess = _concrete_session(block.get("session"))
-    if not sess:
+    if not sess or pin_refusal(block):
         return None, None
     adapter = load_adapter(block_adapter(block) or "")
     store = adapter.get("sessions") or {}
@@ -431,6 +433,40 @@ def _concrete_session(value):
     """The session id a block names: any text but `auto`; else None."""
     text = value.strip() if isinstance(value, str) else ""
     return text if text and text != "auto" else None
+
+
+def _one_name(value):
+    """Is this one entry of a directory, on any platform: no separator, no drive, and neither `.` nor `..`?"""
+    text = value if isinstance(value, str) else ""
+    return bool(text) and text not in (".", "..") and not any(sign in text for sign in "/\\\0") \
+        and not (text[1:2] == ":" and text[0].isalpha())
+
+
+def pin_refusal(block):
+    """Why the session a block pins is not one its harness's store can hold, or None (FAB-851).
+
+    A store that keeps a file or a directory per session is read by joining the id to its
+    directory. An absolute path or a `..` there led out of it, to a transcript of another
+    project or to any file that ended as the store's do, and it was read as this role's. The same
+    goes for `workspace_hash`, the directory a workspace-meta store keeps the session in. A
+    harness whose sessions polyctl reads from no such store may take a path or a title to resume by,
+    and its pin is left to it.
+    """
+    block = block if isinstance(block, dict) else {}
+    named = [(key, value) for key, value in (("session", _concrete_session(block.get("session"))),
+                                             ("workspace_hash", block.get("workspace_hash") or None))
+             if value is not None and not _one_name(value)]
+    if not named:
+        return None                                        # nothing to refuse, and no adapter read to know it
+    store = load_adapter(block_adapter(block) or "").get("sessions")
+    kind = _name(store.get("kind")) if isinstance(store, dict) else ""
+    for key, value in named:
+        if kind == "workspace-meta" or kind == "escaped-cwd" and key == "session":
+            shown = value if isinstance(value, str) else json.dumps(value)
+            return (f"`{key}` is {shown_text(shown)[:80]!r}, which is a path and not one name, so it is not read or "
+                    f"resumed; name the {'session by its id' if key == 'session' else 'directory by its name'} in "
+                    ".polyctl/config.json, or write `session: auto`")
+    return None
 
 
 def _pinned_session(block):
@@ -514,9 +550,9 @@ def resolve_session(root, cfg, role, avoid=()):
     """The session a role holds, and how polyctl knows: {session, workspace_hash, adapter, cwd, how, why, trusted,
     record, count} (SESSION-IDENTITY).
 
-    `how` is pinned (the block names an id), recorded (`.polyctl/sessions.json` keeps the one polyctl
-    settled on), discovered, ambiguous or unresolved, and `why` is what a person reads beside
-    it. A pinned id wins. Otherwise the candidates are the sessions the role's adapter's store
+    `how` is pinned (the block names an id), refused (it names a path where an id belongs),
+    recorded (`.polyctl/sessions.json` keeps the one polyctl settled on), discovered, ambiguous or
+    unresolved, and `why` is what a person reads beside it. A pinned id wins. Otherwise the candidates are the sessions the role's adapter's store
     keeps for its working directory, less `avoid`. Where no other role runs that adapter over
     them, the newest is the role's: a newer one is a conversation a person opened, and `auto`
     follows it. Where the other role's sessions sit among them, the newest is whichever role
@@ -534,6 +570,9 @@ def resolve_session(root, cfg, role, avoid=()):
            "why": None, "trusted": False, "record": False, "count": 0}
     if not block:
         return dict(out, why=f"no {role} is configured")
+    refused = pin_refusal(block)
+    if refused:
+        return dict(out, how="refused", why=refused)
     pinned = _pinned_session(block)
     if pinned:
         return dict(out, session=pinned, workspace_hash=block.get("workspace_hash"), how="pinned", trusted=True)
@@ -608,7 +647,7 @@ def resolve_sessions(root, cfg, record=True):
     """
     for role in SESSION_ROLES:
         block = cfg.get(role)
-        if not _resumes_session(role, block) or _concrete_session(block.get("session")):
+        if not _resumes_session(role, block) or (_concrete_session(block.get("session")) and not pin_refusal(block)):
             continue
         found = resolve_session(root, cfg, role)
         block["_session"] = {key: found[key] for key in ("how", "why", "trusted", "count")}
@@ -628,9 +667,83 @@ def session_state(cfg, role):
     if not _resumes_session(role, block):
         return None
     if isinstance(block.get("_session"), dict):
-        return dict(block["_session"], session=_concrete_session(block.get("session")))
+        refused = block["_session"].get("how") == "refused"
+        return dict(block["_session"], session=None if refused else _concrete_session(block.get("session")))
     found = resolve_session(cfg.get("root") or "", cfg, role)
     return {key: found[key] for key in ("session", "how", "why", "trusted", "count")}
+
+
+# The sessions the implementer held, one line each time it changed (FAB-851). The configuration and
+# `.polyctl/sessions.json` say which one it holds now, and nothing said which it held before: a slice whose
+# implementer went on in a new session, or on another harness, spent past its budget with only the newest
+# transcript read. The line is written before a slice starts and by each watchdog cycle, in ~/.polyctl beside the
+# project's other files of this machine, as a session is this machine's.
+HELD_SESSIONS_KB = 256
+
+
+def held_session(cfg):
+    """The session the implementer holds as the loaded config says, and where its store keeps it; with no session,
+    `how` that is: "none" when there is none yet."""
+    block = cfg.get("implementer") if isinstance(cfg.get("implementer"), dict) else {}
+    state = session_state(cfg, "implementer") if block else None
+    held = {"adapter": block_adapter(block) if block else None, "session": (state or {}).get("session"),
+            "cwd": block.get("cwd") or cfg.get("root"), "workspace_hash": block.get("workspace_hash")}
+    if not held["session"]:
+        # One with a store polyctl reads and no session in it yet has spent nothing; any other cannot be told.
+        kind = _declared_store(held["adapter"]).get("kind")
+        none_yet = not block or (state or {}).get("how") == "unresolved" and kind in ("workspace-meta", "escaped-cwd")
+        held["how"] = "none" if none_yet else (state or {}).get("how") or "unresolved"
+    return held
+
+
+def held_sessions(root):
+    """Each session the implementer held, oldest first, each since its `at`; raises when the record cannot be read."""
+    try:
+        with open(project_file(root, "held-sessions"), encoding=UTF8) as fh:
+            lines = fh.read().split("\n")
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in filter(str.strip, lines):
+        row = json.loads(line)
+        if not isinstance(row, dict) or isinstance(row.get("at"), bool) or not isinstance(row.get("at"), (int, float)):
+            raise ValueError("a line of the record of the implementer's sessions says nothing of one")
+        out.append(row)
+    return out
+
+
+def note_held_session(root, cfg):
+    """Record the session the implementer holds, when it is not the last one recorded; True when it wrote a line.
+
+    A record cut short is begun again, since nothing in it can be told: a slice that started before the new
+    line has no session on record for its start, and its spend is judged as that (`_run_usage` in watchdog.py).
+    """
+    from .storage import _exclusive_lock
+    if not os.path.isdir(os.path.join(root, ".polyctl")):
+        return False
+    held, path = held_session(cfg), project_file(root, "held-sessions")
+
+    def last():
+        rows = held_sessions(root)
+        return {key: value for key, value in rows[-1].items() if key != "at"} if rows else None
+
+    try:
+        if last() == held:
+            return False
+    except ValueError:
+        pass                                            # read again under the lock: a line may be half written
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with _exclusive_lock(project_file(root, "held-sessions-lock"), timeout=10):
+        mode = "a"
+        try:
+            if last() == held:
+                return False
+        except ValueError:
+            mode = "w"
+        with open(path, mode, encoding=UTF8) as fh:
+            fh.write(json.dumps(dict(held, at=int(time.time())), sort_keys=True) + "\n")
+        bound_store(path, HELD_SESSIONS_KB)
+    return True
 
 
 def session_to_resume(cfg, role):
@@ -2719,6 +2832,15 @@ class BoardEdit:
         data = self._bytes()
         if not self.moves and (not self.changed or data == self.data):
             return False
+        if any(move["after"] == "running" for move in self.moves):
+            # Before the move, so the session a run starts in is on record at its start: the spend of the run is
+            # read from it even once the implementer goes on in another (FAB-851). A record that cannot be written
+            # stops no slice; a spend budget then says that it has none.
+            try:
+                note_held_session(self.root, load_config(self.root, record=False))
+            except Exception as exc:
+                print(f"polyctl: the implementer's session was not recorded: {type(exc).__name__}: {exc}",
+                      file=sys.stderr)
         with contextlib.ExitStack() as held:
             if not self.holding:
                 held.enter_context(board_lock(self.root))
@@ -4108,19 +4230,24 @@ def _coordination_dirs(cfg):
     ]
     out = []
     for value in values:
-        raw = str(value or "").replace("\\", "/")
-        while raw.startswith("./"):
-            raw = raw[2:]
-        normal = os.path.normpath(raw).replace("\\", "/")
-        # A coordination setting must never be able to exclude the repository
-        # root, escape it, or hide an absolute product path from authority.
-        if not normal or normal in (".", "..") or normal.startswith("../") \
-                or os.path.isabs(raw):
-            continue
-        prefix = normal.rstrip("/") + "/"
-        if prefix not in out:
+        prefix = _coordination_prefix(value)
+        if prefix is not None and prefix not in out:
             out.append(prefix)
     return tuple(out)
+
+
+def _coordination_prefix(value):
+    """The directory one coordination name stands for, ending in a slash, or None when it names none in the tree."""
+    raw = str(value or "").replace("\\", "/")
+    while raw.startswith("./"):
+        raw = raw[2:]
+    normal = os.path.normpath(raw).replace("\\", "/")
+    # A coordination setting must never be able to exclude the repository
+    # root, escape it, or hide an absolute product path from authority.
+    if not normal or normal in (".", "..") or normal.startswith("../") \
+            or os.path.isabs(raw):
+        return None
+    return normal.rstrip("/") + "/"
 
 
 def _is_coordination_path(path, cfg):

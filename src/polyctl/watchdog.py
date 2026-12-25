@@ -2498,8 +2498,73 @@ def _read_subagent_records(path):
     return recs
 
 
-def _usage_events(cfg):
-    """(unit, [(window_start, at, grown)]) from the implementer's transcript, in the unit its adapter declares.
+class SpendMissing(ValueError):
+    """Why the implementer's spend cannot be told, in the words a park's reading carries."""
+
+
+def _run_usage(root, cfg, start, readings, counted):
+    """(unit, [(window_start, at, grown)]) of every session the implementer held since `start`, the current one first;
+    raises when one of them cannot be read or counts in another unit (FAB-851).
+
+    The sessions are those `note_held_session` recorded: the one held when the run started and each after it. A
+    session that came and went between two watchdog cycles is on no record. With none on record for the start - a
+    slice an older polyctl started, a record cut short - the first one known must have begun before the run did, or
+    what was spent before it is missing. `readings` keeps each session read once for the slices of one
+    cycle, and `counted` each response charged once, however many transcripts hold a copy of it.
+    """
+    try:
+        rows = A.held_sessions(root)
+    except (OSError, ValueError):
+        raise SpendMissing("the record of the implementer's sessions could not be read") from None
+    # Both are whole seconds, so of the lines of the start's own second the first is the one it was made with.
+    at_start = next((n for n, row in enumerate(rows) if row["at"] == start),
+                    max((n for n, row in enumerate(rows) if row["at"] < start), default=None))
+    rows, now = rows[at_start or 0:], A.held_session(cfg)
+    earlier, known = [], {(now["adapter"], now["session"])}
+    for row in rows:
+        ident = (row.get("adapter"), row.get("session"))
+        if ident not in known and not (row.get("session") is None and row.get("how") == "none"):
+            known.add(ident)
+            earlier.append(row)
+
+    def read(ident, cfg, msgs):
+        if ident not in readings:
+            try:
+                readings[ident] = _usage_events(cfg, msgs, counted)
+            except Exception as exc:
+                readings[ident] = exc
+        if isinstance(readings[ident], Exception):
+            raise readings[ident]
+        return readings[ident]
+
+    found = [read((now["adapter"], now["session"]), cfg, A.session_paths(cfg)[0])]
+    for row in earlier:
+        if not row.get("session"):
+            raise SpendMissing("a session the implementer held earlier in the run could not be told")
+        block = {key: row.get(key) for key in ("adapter", "session", "cwd", "workspace_hash") if row.get(key)}
+        before = {"root": root, "implementer": block}
+        try:
+            found.append(read((row.get("adapter"), row["session"]), before,
+                              A.role_session_paths(before, "implementer")[0]))
+        except SpendMissing:
+            raise
+        except Exception as exc:
+            print(f"an earlier session of the implementer could not be read ({exc})")
+            raise SpendMissing("the transcript of an earlier session of the run could not be read") from None
+    unit, events, first = found[0][0], [], found[1 if earlier else 0][2]
+    if at_start is None and (first is None or first > start):
+        raise SpendMissing("no record of the implementer's session when the run started")
+    for spent_in, seen, _ in found:
+        seen = [event for event in seen if event[1] >= start]
+        if seen and spent_in != unit:
+            raise SpendMissing(f"an earlier session of the run spent in {spent_in}, and the current one in {unit}")
+        events += seen
+    return unit, events
+
+
+def _usage_events(cfg, msgs, counted):
+    """(unit, [(window_start, at, grown)], when it began) from one of the implementer's transcripts, in the unit its
+    adapter declares.
 
     Each usage record is read in its turn (`next_turn`, `add_usage`), so per-response records and
     later records of a turn that already wrote usage before a slice started count from the slice's
@@ -2509,18 +2574,18 @@ def _usage_events(cfg):
     count nothing, and an adapter that declares no usage telemetry or a transcript store that fails to
     read raises so a spend budget never passes silently.
     """
-    msgs, _ = A.session_paths(cfg)
     adapter = A.implementer_adapter(cfg)
     shape = A.transcript_shape(adapter)
     usage = shape["usage"]
     unit = shape["unit"] or "unit"
     if not usage:
         name = A.implementer_adapter_id(cfg) or str((cfg.get("implementer") or {}).get("adapter") or "unknown")
-        raise ValueError(f"adapter {name!r} declares no transcript usage telemetry")
+        raise SpendMissing(f"adapter {name!r} declares no transcript usage telemetry")
     recs = _read_transcript_records(msgs)
-    turn, counted, events, when = None, {}, [], None
+    turn, events, when, began = None, [], None, None
     for rec, subagent in A.with_subagents(recs, shape, msgs, read=_read_subagent_records):
         when = A._ledger_time(A.record_time(rec, shape)) or when
+        began = when if began is None else began
         kind = A.record_kind(rec, shape)
         turn, opened = A.next_turn(turn, rec, shape, subagent)
         if opened:
@@ -2538,7 +2603,7 @@ def _usage_events(cfg):
             events.append((lo, when, float(grown)))
             turn["at"] = when
             turn["steps"] = steps + 1
-    return unit, events
+    return unit, events, began
 
 
 def budget_spend_for(item_id, start, runs, events):
@@ -2608,10 +2673,10 @@ def slice_budget(root, cfg, dry_run=False, now=None):
     """Park the implementer's running slices that spent past their budget or lack a reading it needs (SLICE-BUDGET).
 
     A budget is per run, not per slice: `slice_budget_minutes` of wall time and `slice_budget_spend`
-    of the implementer's own spend - in the unit its adapter's transcript records - since the slice's
-    newest recorded move to running, including the spend of the turn that started it (charged in full
-    when a whole-turn usage summary opened before the start and closed after it), attributed to the
-    slice running then. A slice blocked on quota and resumed starts a new run, and one a person starts
+    of the implementer's own spend - in the unit its adapter's transcript records, in every session it held
+    in the run (`_run_usage`) - since the slice's newest recorded move to running, including the spend of the
+    turn that started it (charged in full when a whole-turn usage summary opened before the start and closed
+    after it), attributed to the slice running then. A slice blocked on quota and resumed starts a new run, and one a person starts
     again gets its budget again.
 
     The guard fails closed: every reading a configured budget cannot make - no recorded start, an
@@ -2647,26 +2712,21 @@ def slice_budget(root, cfg, dry_run=False, now=None):
             return False
         starts = [(item, budget_start(item["id"], moves)) for item in running]
         runs = budget_runs(edit.board, moves, cfg) if spend_budget else {}
-        unit, events, spend_err = None, [], None
-        if spend_budget and any(start is not None and start <= now for _, start in starts):
-            try:
-                unit, events = _usage_events(cfg)
-            except Exception as exc:
-                spend_err = exc
-        overdue, held = [], {}
+        overdue, held, readings, counted = [], {}, {}, {}
         for item, start in starts:
             if start is None or start > now:
                 reading = "no recorded start"
             else:
                 minutes = max(0.0, (now - start) / 60.0)
-                spent, spend_missing = None, None
+                spent, spend_missing, unit = None, None, None
                 if spend_budget:
-                    if spend_err is not None:
-                        if isinstance(spend_err, ValueError) and "declares no transcript usage telemetry" in str(spend_err):
-                            spend_missing = str(spend_err)
-                        else:
-                            spend_missing = "the transcript could not be read"
-                            print(f"{item['id']}: its spend could not be read ({spend_err}); parking")
+                    try:
+                        unit, events = _run_usage(root, cfg, start, readings, counted)
+                    except SpendMissing as exc:
+                        spend_missing = str(exc)
+                    except Exception as exc:
+                        spend_missing = "the transcript could not be read"
+                        print(f"{item['id']}: its spend could not be read ({exc}); parking")
                     else:
                         spent, shared = budget_spend_for(item["id"], start, runs, events)
                         if shared:
@@ -3393,6 +3453,13 @@ def _cycle_impl(args, root):
     if not args.dry_run:
         A.heartbeat(root)
     cfg = A.load_config(root)
+    # Which session the implementer holds, before anything can end the cycle: a spend budget reads each one a run
+    # had, and a budget set later in the run needs those before it (FAB-851).
+    if not args.dry_run:
+        try:
+            A.note_held_session(root, cfg)
+        except Exception as exc:
+            print(f"the implementer's session was not recorded ({type(exc).__name__}: {exc})")
     # After a long silence this cycle is a resume: what stands is named once, in one notice
     # sent as the cycle ends, and what the silence carried ages from now (RESUME-QUIET).
     resume = resume_after(root, cfg, silence, dry_run=args.dry_run)
