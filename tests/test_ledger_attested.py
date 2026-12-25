@@ -518,7 +518,7 @@ def test_non_gate_chained_stores_with_no_checkpoint_entry_still_read_and_append(
     this machine has no checkpoint entry for it."""
     root = project["root"]
     assert [name for name, *_ in storage.GATE_LEDGERS] == [
-        "opt-ins", "authority", "verifications", "waivers", "reviews", "decisions", "plans"
+        "opt-ins", "authority", "verifications", "waivers", "reviews", "decisions", "plans", "authors"
     ]
     slices_path = os.path.join(root, ".polyctl", "ledger", "slices.jsonl")
     mail_path = os.path.join(root, ".polyctl", "ledger", "mail-store.jsonl")

@@ -292,6 +292,26 @@ def test_gate_review_requirement_and_pin(tmp_path, monkeypatch, capsys):
     assert subprocess.check_output([GIT, "-C", str(repo), "rev-list", "--count", "HEAD"], text=True).strip() == count_before
 
 
+def test_gate_passes_on_the_warning_that_no_author_was_stated(tmp_path, monkeypatch, capsys):
+    """A later polyctl refuses such a candidate, and the run that lands it reads one JSON line (FAB-4945)."""
+    _isolate_home(tmp_path, monkeypatch)
+    repo, _ = _make_adopted_repo(tmp_path, "unstated-repo", gate_cmd=f'"{sys.executable}" -c "pass"', review_enabled=True)
+    _stage_file(repo)
+    tree = subprocess.check_output([GIT, "-C", str(repo), "write-tree"], text=True).strip()
+    (repo / ".polyctl" / "reviews").mkdir(parents=True, exist_ok=True)
+    (repo / ".polyctl" / "reviews" / "R-1001.json").write_text(
+        json.dumps({"id": "R-1001", "state": "finished", "tree": tree}), encoding="utf-8")
+    said = ["GRANTED  C-1", "  warning author not established: nobody stated which model family wrote slice S1"]
+    monkeypatch.setattr(cli, "cmd_commit_ok", lambda cfg, args: print("\n".join(said)) or 0)
+    monkeypatch.setattr(cli, "cmd_commit", lambda cfg, args: 0)
+    for warned in (True, False):
+        capsys.readouterr()
+        assert cli.main(["archon", "gate", "--worktree", str(repo), "-m", "x", "--review", "R-1001"]) == 0
+        payload = _parse_one_json_line(capsys.readouterr().out)
+        assert payload["ok"] is True and (payload.get("warning") == said[-1].strip()) is warned
+        said = said[:1]
+
+
 def _stage_file(repo):
     (repo / "mod.py").write_text("z = 3\n", encoding="utf-8")
     subprocess.run([GIT, "add", "mod.py"], cwd=repo, check=True)

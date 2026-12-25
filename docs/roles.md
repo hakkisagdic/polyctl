@@ -235,9 +235,12 @@ ledger row's `tier`, `polyctl commit-ok`, `polyctl reviews` and `polyctl stats`.
 
 | tier | who reviews | when polyctl accepts it | label |
 |---|---|---|---|
-| another model family | a model of a family other than the implementer's | always: the default, and the strongest | none |
-| same family | another model of the implementer's family | only once a person has opted in, on the record | same family: weaker independence |
+| another model family | a model of a family other than every stated author's | always: the default, and the strongest | none |
+| same family | another model of the author's family | only once a person has opted in, on the record | same family: weaker independence |
 | person | a person, who reads the diff and records the verdict | always, through `polyctl person-review` | person review |
+
+A review of a staged candidate whose author nobody stated stands in none of the three: it is recorded
+`author-not-established` and labeled `author not established`.
 
 One rule decides the tier. `polyctl role set`, the reviewer probe that `polyctl init`, `polyctl doctor` and
 `polyctl prove` run, `polyctl review`, `polyctl commit-ok`, the [capability matrix](capability-matrix.md) and
@@ -256,6 +259,45 @@ and whether a terminal was attached go to `.polyctl/ledger/opt-ins.jsonl`. A val
 opt-in leaves every same-family review granting nothing. In a capability-matrix project the
 opt-in makes a binding of the implementer's family and another model argument eligible; the
 implementer's own binding never is.
+
+### Who wrote the candidate
+
+The implementer role says who is asked to write next, not who wrote what is staged. polyctl held a
+reviewer to that role, so with Qwen in it DeepSeek reviewed the branch DeepSeek had written, and the
+record said "another model family". Now whoever hands the candidate over states who wrote it:
+
+```bash
+polyctl review --author deepseek                                      # one family wrote it
+polyctl review submit --author deepseek,model=<model>,tool=opencode   # its model and the tool too, where known
+polyctl review --author tool=codex --author deepseek                  # two did; codex's adapter declares its family
+```
+
+- **A statement is a claim, not proof.** polyctl cannot see which model wrote a change. It records what was
+  said and who said it - the role and actor polyctl started, if it did, the login, whether a terminal was
+  attached and the agent harness the environment names - and checks none of it. An agent that states a
+  family falsely has a false record under its name, not a review by another family.
+- **It is about exact bytes.** It is kept in `.polyctl/ledger/authors.jsonl` for the staged candidate's digest, before
+  a reviewer is looked for. A retry, a fallback, a submitted review's run, `polyctl collect-review`, `polyctl commit-ok`
+  and `polyctl catchup` read it there; a candidate that changes needs its own. Changing the implementer role
+  changes no statement. A later statement for the same bytes adds authors and takes none back.
+- **Every author counts.** A reviewer or fallback of any stated family, or one that declares no family, is
+  skipped with its reason and the next is asked. When none is left the review does not start, and says why
+  for each. Under `review.same_family` `labeled` another model of an author's family may review, labeled,
+  where that author's `model=` was stated.
+- **A family polyctl does not know is refused**, since a misspelt one would make every reviewer another family. It
+  knows those the shipped adapters, the project's roles and its capability matrix declare, and those in
+  `review.author_families`. An unknown `tool=` is refused too. `--author person` states work no model
+  wrote, and only in a person's own terminal.
+- **With no statement, nothing is called independent.** The implementer role still picks who may review, as
+  a guess and named as one. The review, its ledger row and the commit's `Polyctl-Author` trailer say `not
+  established`, and `polyctl review` and `polyctl commit-ok` print a warning that names the slice and the session the
+  implementer role names. For one release that is all; a later one refuses such a candidate.
+  `polyctl config set review.unstated_author refuse --by <name>` refuses it now. A person's review needs no
+  statement, and lite mode, which enforces nothing, only warns.
+
+A review from before this reads `author not recorded`, and `polyctl commit-ok` treats it as one with no
+statement. A retrospective review (`--commits`) is held to its range's author as before: see
+[catch-up](features.md).
 
 **Person.** A person reviews in two steps, so what they approve is exactly what they read:
 
@@ -444,6 +486,9 @@ and marked when it came from a fallback. `polyctl init` and manual `polyctl doct
 additionally issue an exact-nonce probe and report the selected route, resolved
 binary, version, and reason; scheduled `doctor --check` stays static and spends no
 reviewer quota.
+
+Where the candidate's author was stated, a reviewer is held to that author, with or without a capability
+matrix ([above](#who-wrote-the-candidate)); the rest of this section is what holds where nobody stated one.
 
 Configs without a capability matrix refuse a reviewer that runs as the
 implementer's session, declares the implementer's family, or - where the two do

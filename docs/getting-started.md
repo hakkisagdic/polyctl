@@ -230,7 +230,7 @@ polyctl board ready                       # what may start now
 polyctl slice start FIRST                 # it runs, and the move is recorded
 # work, then stage exactly the candidate
 polyctl verify -p quick
-polyctl review
+polyctl review --author <family>          # the family of the model that wrote it
 polyctl commit-ok
 polyctl commit -m "…"
 ```

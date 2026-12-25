@@ -1853,10 +1853,19 @@ def recorded_opt_in(root, setting):
     return rows[-1] if rows else None
 
 
-def commit_author_family(root, cfg, commit, grants=None):
+def commit_author_family(root, cfg, commit, grants=None, statements=None):
     """The model family that wrote a commit when polyctl can establish it from a grant or the project's
     implementer configuration, else None; commit-message trailers and author strings an implementer
-    writes itself are never trusted to name the family a reviewer must differ from (LITE-CATCHUP-1)."""
+    writes itself are never trusted to name the family a reviewer must differ from (LITE-CATCHUP-1).
+    What was stated of the candidate the commit landed comes first, every family of it on one line (FAB-4945)."""
+    if statements is None and root:
+        try:
+            statements = author_statements(root)
+        except Exception:
+            statements = None
+    stated = committed_families(statements or [], commit)
+    if stated:
+        return stated
     if grants is None and root:
         try:
             grants, _ = ledger_grants(root)
@@ -1986,6 +1995,10 @@ def lite_window(root, start_head=None, cfg=None):
         grants, _ = ledger_grants(root)
     except Exception:
         grants = None
+    try:
+        statements = author_statements(root)
+    except Exception:
+        statements = []
     commits = []
     for raw in out.split(b"\0"):
         if not raw.strip():
@@ -2012,7 +2025,7 @@ def lite_window(root, start_head=None, cfg=None):
             "subject": subject,
             "trailers": trailers,
         }
-        item["author_family"] = commit_author_family(root, cfg, item, grants)
+        item["author_family"] = commit_author_family(root, cfg, item, grants, statements)
         commits.append(item)
     return commits
 

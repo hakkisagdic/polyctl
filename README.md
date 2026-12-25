@@ -46,7 +46,7 @@ Then, for every change your agent stages:
 ```bash
 polyctl status                            # what your agents are doing, and what waits for you
 polyctl verify                            # your gates, run on the staged candidate
-polyctl review                            # a model of another family reviews exactly that candidate
+polyctl review --author <family>          # a model of another family than its author's reviews exactly that candidate
 polyctl commit-ok                         # may it land? decided from the evidence, refusals named
 polyctl commit -m "feat: what changed"    # commit it, bound to that evidence by its trailers
 ```

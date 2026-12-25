@@ -2072,7 +2072,8 @@ def _prove_steps(cfg, root, tree, stamp, links, unlinked, heard):
             "run `polyctl verify -p quick` and read the failing gate:\n" + _last_lines(heard.getvalue())
     with contextlib.redirect_stdout(heard):
         reviewed = cmd_review(tree_cfg, SimpleNamespace(action=None, rid=None, any=False, run=None, boundary=None,
-                                                        paths=None, commits=None, timeout=None))
+                                                        paths=None, commits=None, timeout=None,
+                                                        authors=_prove_authors(tree_cfg)))
     if reviewed != 0:
         return False, "the reviewer did not approve a trivial candidate", \
             "read the review it wrote (archived below); exit 3 means no reviewer could review:\n" \

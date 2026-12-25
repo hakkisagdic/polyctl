@@ -88,7 +88,7 @@ run records the review it made itself, as the review hands it back; the newest r
 after a count taken before it could be one a person ran beside it in the foreground.*
 
 ```bash
-polyctl review submit --boundary '…'      # returns R-1788… immediately
+polyctl review submit --author <family> --boundary '…'      # returns R-1788… immediately
 polyctl reviews                            # what is in flight, with elapsed and progress
 polyctl review collect --any               # the first finished one; blocks only if you ask it to
 polyctl review collect R-1788…             # a specific one

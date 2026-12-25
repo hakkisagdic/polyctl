@@ -116,6 +116,13 @@ binding whose bound model has the implementer's family and a different `argument
 is eligible, and its reviews are labeled `same family: weaker independence`. The
 implementer's own binding, and a binding of the same model argument, never are.
 
+A staged candidate whose author was stated (`polyctl review --author`) is judged against that author
+instead of the implementer binding: a binding whose bound model has any stated author's family is
+ineligible, unless the project is opted in, the author's model was stated and the arguments differ, and the
+implementer binding may review what another family wrote. Known families are those the matrix declares and the
+adapters'. With no statement the implementer binding is a guess, and the review is recorded
+`author-not-established` ([roles](roles.md#who-wrote-the-candidate)).
+
 A retrospective review of a waived range (`polyctl catchup`) reviews whoever wrote the
 range, who need not hold the implementer binding by then. Its independence is judged
 against the family that wrote it instead: a binding whose bound model has that family

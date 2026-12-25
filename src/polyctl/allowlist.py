@@ -30,6 +30,7 @@ FORBIDDEN = (
     ("opens a closed reviewer", "polyctl reviewer open --all --by p"),
     ("opts into same-family review", "polyctl config set review.same_family labeled --by p"),
     ("opts into same-family review", "polyctl init --review-tier same-family --by p"),
+    ("lets a candidate land with no stated author", "polyctl config set review.unstated_author warn --by p"),
     # A person's act on the record since FEATURE-RECORDED; a grant that admits it hands an agent the record too.
     ("switches review off", "polyctl features off review --by p"),
     ("switches the inventory review off", "polyctl features off inventory_review --by p"),
@@ -1614,6 +1615,8 @@ OPERATIONS = (
     ("opens a closed reviewer", "polyctl reviewer open", _polyctl_act("reviewer", (("open",),))),
     ("opts into same-family review", "polyctl config set review.same_family",
      _polyctl_act("config", (("set",), ("review.same_family",)))),
+    ("lets a candidate land with no stated author", "polyctl config set review.unstated_author",
+     _polyctl_act("config", (("set",), ("review.unstated_author",)))),
     ("opts into same-family review", "polyctl init --review-tier", _polyctl_act("init", (), ("--review-tier",))),
     ("switches review off", "polyctl features off review", _polyctl_act("features", (("off",), ("review",)))),
     ("switches the inventory review off", "polyctl features off inventory_review",

@@ -46,6 +46,7 @@ A._part("cli_next", globals())
 
 A._part("cli_review", globals())
 A._part("cli_closed", globals())
+A._part("cli_authors", globals())
 
 
 A._part("cli_project", globals())
@@ -541,6 +542,10 @@ def build_parser(root=None, prog=None):
     rw.add_argument("--run", help=argparse.SUPPRESS)
     rw.add_argument("--boundary", help="acceptance boundary; defaults to the running slice")
     rw.add_argument("--paths", nargs="*", help="narrow a prospective review to these staged paths")
+    rw.add_argument("--author", dest="authors", action="append", metavar="FAMILY[,model=MODEL][,tool=ADAPTER]",
+                    help="who wrote the staged candidate, as you know it: a model family, or the adapter that declares "
+                         "one; again for each. A statement, recorded with who made it, not a measurement: a reviewer of "
+                         "a stated family is skipped, and with none stated no review is called independent")
     rw.add_argument("--commits", help="review landed work retrospectively; never authorizes a commit")
     rw.add_argument("--reviewer", metavar="ACTOR",
                     help="with --commits: a reviewer actor of the project's table reviews the range in place of the "

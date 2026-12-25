@@ -26,6 +26,8 @@ MATRIX_REFUSALS = {
     "family": "same model family as implementer",
     "family/model": "same model as implementer",
     "author-family": "same model family as the author",
+    "author-family/model-unnamed": "same model family as the author, whose model is not stated",
+    "author-family/model": "same model as the author",
 }
 
 IMPLEMENTER_REQUIREMENTS = {
@@ -231,7 +233,7 @@ def _concrete(value):
     return isinstance(value, str) and bool(value.strip()) and value.strip().lower() != "auto"
 
 
-def resolve(cfg, require_independent=True, author_families=(), same_family=False):
+def resolve(cfg, require_independent=True, author_families=(), same_family=False, stated=()):
     """Validate and resolve a strict config.
 
     Returned dictionaries contain runtime argv templates for the CLI, but callers
@@ -242,6 +244,10 @@ def resolve(cfg, require_independent=True, author_families=(), same_family=False
     retrospective review. Its independence is judged against them instead of the
     implementer binding, which need not be the author: a binding of one of those
     families is ineligible, and the implementer's may review what another wrote.
+
+    ``stated`` are the authors stated for a staged candidate, [{family, model}]. They
+    replace the implementer binding in the same way, but for the opted-in same-family
+    tier, which reaches an author whose model was stated too (FAB-4945).
 
     Which tier a binding stands in is decided by tiers.tier, as it is for every
     reviewer (REVIEW-TIERS). ``same_family`` is whether a person's recorded opt-in
@@ -424,7 +430,10 @@ def resolve(cfg, require_independent=True, author_families=(), same_family=False
                     "reviewer argv must expand placeholders: %s" % ", ".join(missing),
                 )
         # Family comes only from the bound model declaration, so an inline field cannot spoof a tier.
-        if author_families:
+        if stated:
+            decided, refusal = tiers.tier({"declared": identity["family"], "model": identity["model_argument"]},
+                                          {"stated": list(stated)}, same_family=same_family)
+        elif author_families:
             decided, refusal = tiers.tier({"declared": identity["family"]},
                                           {"range": True, "families": list(author_families)})
         else:
@@ -449,7 +458,7 @@ def resolve(cfg, require_independent=True, author_families=(), same_family=False
         raise MatrixError(problems)
     if require_independent and not any(route["eligible"] for route in routes):
         raise MatrixError(
-            ("reviewer chain has no binding independent of the author's model family" if author_families
+            ("reviewer chain has no binding independent of the author's model family" if author_families or stated
              else "reviewer chain has no binding independent of the implementer binding and model family"
                   + ("" if same_family else "; a binding of the implementer's family and another model reviews "
                                             "only where a person opted in (review.same_family labeled)"),),

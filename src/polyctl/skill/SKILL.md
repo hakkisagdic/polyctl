@@ -34,7 +34,10 @@ model family** (the default and the strongest); **same family** — another mode
 implementer's family, only once a person opted in with `review.same_family` `labeled`,
 labeled `same family: weaker independence`; **person review** — a person read the diff
 (`polyctl person-review`). A reviewer no tier admits is refused by `polyctl role set`, the probe
-and `polyctl review` in the same words. Never opt in, and never record a person's review:
+and `polyctl review` in the same words. State who wrote what you staged,
+`polyctl review --author <family>`, once for each family: it is held to every one of them, and with
+none stated the review is `author not established`, which a later version refuses. State what is
+true, also when it costs you a reviewer. Never opt in, and never record a person's review:
 both are a person's acts.
 
 ## 2. Authority: one file wins
@@ -71,7 +74,7 @@ Anything not forbidden there and inside the slice's scope is allowed.
 6. `polyctl spec check <slice>` checks a typed slice's required sections, each acceptance
    criterion's named test and citations on declared external claims. Fix feature/enterprise
    findings before review; bugfix/poc findings warn. See `docs/specs.md` for the format.
-   `polyctl review --boundary "…"` — independent, on the same staged candidate and
+   `polyctl review --author <family> --boundary "…"` — independent, on the same staged candidate and
    boundary, never your own. Fix findings, restage, reverify and re-review. Over
    the round budget? The architect re-specifies; do not grind. Exit 3 means no
    reviewer could review (quota, login): not a round, not a verdict — park the
@@ -331,11 +334,11 @@ start. Run anything in a repository whose owner has not approved it.
 | `polyctl verify -p quick|full` | run the declared gates and record the measured result |
 | `polyctl spec check <slice>` | check the slice's required sections, test traces and external claim sources; feature/enterprise findings stop review, bugfix/poc findings warn; requirements are configurable per work type |
 | `polyctl merge-check <branch>` | gate the result of a merge before merging; the record names both parents |
-| `polyctl review --boundary "…" [--paths …]` | independent prospective review of the exact staged candidate; `--paths` narrows its staged scope |
+| `polyctl review --author <family>[,model=M][,tool=T] --boundary "…" [--paths …]` | independent prospective review of the exact staged candidate; `--paths` narrows its staged scope |
 | `polyctl reviewer` / `polyctl reviewer close <reviewer> --why "…" [--until YYYY-MM-DD]` | which reviewers are closed, and closing one: a review that comes to it stops there with no verdict (exit 3), calling neither it nor one after it. Do not go round a stop like that: `polyctl reviewer open` is a person's command, never an agent's |
 | `polyctl review --commits <range>` | retrospective review of landed work; never authorizes a candidate |
 | `polyctl ci review --base B --reviewer A --model M --family F --author-family F` | a step a person writes into a CI workflow, never an agent's command: a pull request's change reviewed by a model of another family; it grants nothing |
-| `polyctl review submit [--boundary …]` / `polyctl review collect <R-id>\|--any` / `polyctl reviews` / `polyctl review cancel <R-id>` | submit pins the staged tree and reviews it in the background, returning an id at once; collect takes a finished one; `polyctl reviews` lists them with what each is doing - starting, preparing, waiting and on what, or which reviewer runs; cancel ends a review and the reviewer it started, never a bare `kill`; `polyctl commit-ok --review <R-id>` grants only on the pinned tree |
+| `polyctl review submit [--author <family>] [--boundary …]` / `polyctl review collect <R-id>\|--any` / `polyctl reviews` / `polyctl review cancel <R-id>` | submit pins the staged tree and reviews it in the background, returning an id at once; collect takes a finished one; `polyctl reviews` lists them with what each is doing - starting, preparing, waiting and on what, or which reviewer runs; cancel ends a review and the reviewer it started, never a bare `kill`; `polyctl commit-ok --review <R-id>` grants only on the pinned tree |
 | `polyctl commit-ok [--verify] [--by NAME] [--ask] [--digest D]` | persist authority for the exact isolated index candidate, verification and prospective review; a candidate holding only coordination paths (including `.polyctl/` itself, such as `.polyctl/gates.json` and `.polyctl/config.json`, and no unseen harness configuration: `polyctl harness seen --ask` first) is a person's coordination commit (`--by NAME` with `--ask` or `--digest D`, never an agent's) with no product gates or review (`--review`, `--verify` and `-p`/`--profile` refused) |
 | `polyctl commit-check` | revalidate the latest persisted grant against Git's active index without issuing or consuming one; `--range A..B` holds each landed commit to the tree its Polyctl- trailers name |
 | `polyctl writers [--clean]` | live turns (not processes); orphans set aside |

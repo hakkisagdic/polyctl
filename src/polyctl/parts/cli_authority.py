@@ -1074,13 +1074,20 @@ def _cmd_commit_ok_bare(cfg, args):
     except ValueError as exc:
         print(f"REFUSED: {exc}")
         return 1
+    try:
+        # Who wrote these bytes, as stated for them, never the implementer role (FAB-4945).
+        authorship = _candidate_authorship(cfg, candidate)
+    except Exception as exc:
+        print(f"{C['red']}{C['b']}REFUSED{C['reset']}\n  {C['red']}·{C['reset']} the record of who wrote the candidate "
+              f"cannot be read: {exc}")
+        return 1
     strict = M.is_strict(cfg)
     matrix_resolution = None
     if strict:
         try:
             # A waiver may bypass a review, but never malformed declarations or
             # a runtime implementer that disagrees with its bound identity.
-            matrix_resolution = _resolve_matrix(cfg, require_independent=False)
+            matrix_resolution = _resolve_matrix(cfg, require_independent=False, stated=_stated(authorship))
         except M.MatrixError as exc:
             print(f"{C['red']}{C['b']}REFUSED{C['reset']}")
             for problem in exc.problems:
@@ -1241,8 +1248,9 @@ def _cmd_commit_ok_bare(cfg, args):
     match = decision["match"]
     review_name, evidence, rwho = None, None, None
     strict_reviewer_identity = None
-    review_tier = None
+    review_tier = unstated = None
     scope = A.candidate_scope(candidate)
+    from . import tiers as T
 
     def bound_review():
         """What the review bound to this candidate grants: (its fields, why it does not hold)."""
@@ -1250,6 +1258,8 @@ def _cmd_commit_ok_bare(cfg, args):
         fields = {"review_name": name, "rbody": body, "evidence": ev, "scope": None, "rwho": None,
                   "strict_reviewer_identity": None, "review_tier": None}
         why = []
+        recorded_authorship = ev.get("authorship") if isinstance(ev, dict) else None
+        fields["authorship"] = _candidate_authorship(cfg, candidate, recorded_authorship)
         reviewed_scope, integrity_reasons = A.candidate_review_integrity(root, candidate, ev)
         why.extend(f"{name}: {reason}" for reason in integrity_reasons)
         why.extend(f"{name}: {reason}" for reason in _boundary_review_refusals(root, ev))
@@ -1262,8 +1272,9 @@ def _cmd_commit_ok_bare(cfg, args):
             identity = ev.get("reviewer_identity") if isinstance(ev, dict) else None
             fields["strict_reviewer_identity"] = identity
             fields["rwho"] = (identity or {}).get("binding") if isinstance(identity, dict) else None
-            fields["review_tier"] = next((route.get("tier") for route in matrix_resolution["reviewers"]
-                                          if route["eligible"] and route["identity"] == identity), None)
+            fields["review_tier"] = T.held_to(
+                next((route.get("tier") for route in matrix_resolution["reviewers"]
+                      if route["eligible"] and route["identity"] == identity), None), _stated(fields["authorship"]))
         else:
             # Who reviewed is read from the evidence polyctl wrote, never from the
             # artefact's text, where the implementer's boundary appears too (#60).
@@ -1278,8 +1289,21 @@ def _cmd_commit_ok_bare(cfg, args):
                 if refused == "it runs as the implementer":
                     why.append(f"the review was written by the implementer ({who})")
                 elif refused:
-                    why.append(f"the review's reviewer {who} may not review this implementer: {refused}")
+                    why.append(f"the review's reviewer {who} may not review this "
+                               f"{'candidate' if _stated(fields['authorship']) else 'implementer'}: {refused}")
             fields["rwho"] = who
+        # A person is of no model family, so a person's review stands whoever wrote the candidate.
+        if not _stated(fields["authorship"]) and fields["review_tier"] != T.PERSON:
+            refused = _refuses_unstated(cfg)
+            fields["unstated"] = _unstated_text(cfg, fields["authorship"], ev.get("slice") if isinstance(ev, dict) else None,
+                                                refused)
+            if recorded_authorship is None:
+                fields["unstated"] = f"{name} is from before polyctl recorded who wrote a candidate: author not recorded. " \
+                                     + fields["unstated"]
+            if refused:
+                why.append(fields["unstated"])
+        elif not _stated(fields["authorship"]):
+            fields["authorship"] = None
         return fields, why
 
     if work_profile["reviewer_families"] == 2:
@@ -1295,6 +1319,7 @@ def _cmd_commit_ok_bare(cfg, args):
         reasons.extend(bound_why)
         review_name, _, evidence = bound["review_name"], bound["rbody"], bound["evidence"]
         rwho, review_tier = bound["rwho"], bound["review_tier"]
+        authorship, unstated = bound["authorship"], bound.get("unstated")
         strict_reviewer_identity = bound["strict_reviewer_identity"]
         if bound["scope"] is not None:
             scope = bound["scope"]
@@ -1359,12 +1384,17 @@ def _cmd_commit_ok_bare(cfg, args):
         # A waived candidate is reviewed after it lands, held to the family that wrote it (#65).
         author = A.grant_author(cfg, matrix_resolution["implementer_identity"] if strict else None) \
             if waived else None
+        if not review_name and not _stated(authorship):
+            authorship = None                               # no review rests on who wrote it; the waiver's author stands
+        if author is not None and authorship:
+            # Its later review is held to who wrote it, not to the role that lands it (FAB-4945).
+            author["family"] = ", ".join(A.authorship_families(authorship))
         A.record_authority(
             root, True, [], now, ver["id"], token,
             review=review_name, reviewer=rwho, candidate=candidate, scope=scope,
             waiver=primary_waiver, gates_waiver=extra_gates_waiver,
             waived_gates=waivable_failed if gates_waiver else None,
-            author=author, move_only=move_proof, work_profile=work_profile,
+            author=author, move_only=move_proof, work_profile=work_profile, authorship=authorship,
             **strict_authority,
         )
     except Exception as exc:
@@ -1382,13 +1412,17 @@ def _cmd_commit_ok_bare(cfg, args):
     print(f"{C['green']}{C['b']}GRANTED{C['reset']}  {token}")
     print(f"  {C['dim']}verified{C['reset']} {ver_summary} · "
           f"{C['dim']}review{C['reset']} {rev_summary}")
-    from . import tiers as T
+    if _stated(authorship):
+        print(f"  {C['dim']}author{C['reset']} "
+              f"{A.shown_text('; '.join(A.author_text(author) for author in _stated(authorship)))} (stated, not proven)")
     if review_name and T.weaker(review_tier):
         person = f" ({_person_line(evidence.get('person'))})" if review_tier == T.PERSON else ""
         print(f"  {C['yellow']}tier{C['reset']} {T.label(review_tier)}{person}")
     elif review_name and review_tier is None and not strict:
         print(f"  {C['yellow']}tier{C['reset']} not established: no implementer is configured to compare the "
               "reviewer with — polyctl doctor")
+    if unstated:
+        print(f"  {C['yellow']}warning{C['reset']} {A.shown_text(unstated)}")
     print(f"  {C['dim']}index tree{C['reset']} {candidate['index_tree']}")
     if move_proof:
         print(f"  {C['dim']}move proof{C['reset']} {move_proof['moved']} definition(s) moved byte for byte, "
@@ -2455,11 +2489,20 @@ def _bound_commit_check(cfg, args):
     if grant and not A.work_profile_matches(grant, work_profile):
         reasons.append("slice work type changed since the grant; verify, review and request authority again")
 
+    authors = []
+    if candidate is not None and grant and grant.get("granted") is True:
+        try:
+            authors = _candidate_authors(cfg, candidate, grant.get("authorship"))[0]
+        except Exception as exc:
+            reasons.append(f"the record of who wrote the candidate cannot be read: {exc}")
+        else:
+            if grant.get("candidate") == candidate and authors != _stated(grant.get("authorship")):
+                reasons.append("another author of the candidate was stated since the grant — run `polyctl commit-ok` again")
     strict = M.is_strict(cfg)
     matrix_resolution = None
     if strict:
         try:
-            matrix_resolution = _resolve_matrix(cfg, require_independent=False)
+            matrix_resolution = _resolve_matrix(cfg, require_independent=False, stated=authors)
         except M.MatrixError as exc:
             reasons.extend("capability matrix: " + problem for problem in exc.problems)
     if candidate is not None:

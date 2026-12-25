@@ -281,7 +281,9 @@ polyctl commit-check --range HEAD --since-first-trailer   # all of history from 
 
 `polyctl commit` ends the message with git trailers naming the grant it held the index to: `Polyctl-Grant`,
 the grant's id; `Polyctl-Tree`, the index tree the grant names; `Polyctl-Verification`; and `Polyctl-Review` or
-`Polyctl-Waiver`, what the grant rested on, `Polyctl-Review: off` where the review switch was off. They join a
+`Polyctl-Waiver`, what the grant rested on, `Polyctl-Review: off` where the review switch was off. `Polyctl-Author` is
+who wrote the candidate, as [stated](roles.md#who-wrote-the-candidate) and not proven, or `not established`; a
+commit from before it carries none and still matches. They join a
 trailer block the message already ends with, such as its Co-Authored-By, and form one of their own
 otherwise, so `git interpret-trailers --parse` reads each. A message that already carries Polyctl-
 trailers is refused, not rewritten: they could only be another commit's.

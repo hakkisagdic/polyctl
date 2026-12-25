@@ -42,12 +42,13 @@ in polyctl's verdict format ([protocol](protocol.md#verdicts)). It asks one ques
 `calc.py`, the copy of the candidate's tree polyctl unpacks where a reviewer runs: does `divide` handle
 a divisor of 0? It is declared in `.polyctl/config.json` as any reviewer is, with an id and a family of
 its own, `stand-in`, and polyctl holds it to the rules it holds every reviewer to: it is not the
-implementer's session, the implementer states no family it shares, and it runs another program than
-the implementer's harness, so each of its reviews stands in the tier "another model family"
-([review tiers](roles.md#review-tiers)). Nothing is waived and no setting is changed.
+implementer's session, and it declares another family than the one `--author` states for each change,
+so each of its reviews stands in the tier "another model family"
+([who wrote the candidate](roles.md#who-wrote-the-candidate)). Nothing is waived and no setting is changed.
 
 **The implementer is a name.** The profile names the harness that implements; the demo stages each
-change in its place, and no harness runs or needs to be installed.
+change in its place, states that harness's family as the author's, and no harness runs or needs to be
+installed.
 
 ## What it touches
 
@@ -114,7 +115,7 @@ is spent: the reviewer is a stand-in script.
        pass  exit 0  0s
 
      PASS  recorded as V-1791663271
-   $ polyctl review --boundary "calc.divide(a, b) returns a divided by b and raises ValueError when b is 0"
+   $ polyctl review --author google --boundary "calc.divide(a, b) returns a divided by b and raises ValueError when b is 0"
      size: product 1 path(s) +4/-0, tests 1 path(s) +4/-1
      reviewer: python
      reviewer stand-in-reviewer exited 0 after 0.1s
@@ -143,7 +144,7 @@ is spent: the reviewer is a stand-in script.
 
      PASS  recorded as V-1791663275
      newest review: NEEDS_CHANGES (2026-10-10-231432-88d8f85.md)
-   $ polyctl review --boundary "calc.divide(a, b) returns a divided by b and raises ValueError when b is 0"
+   $ polyctl review --author google --boundary "calc.divide(a, b) returns a divided by b and raises ValueError when b is 0"
      size: product 1 path(s) +6/-0, tests 1 path(s) +8/-1
      reviewer: python
      reviewer stand-in-reviewer exited 0 after 0.0s
@@ -153,6 +154,7 @@ is spent: the reviewer is a stand-in script.
    $ polyctl commit-ok
      GRANTED  C-1791663277067680000
        verified V-1791663275 · review 2026-10-10-231436-88d8f85.md
+       author google (stated, not proven)
        index tree fee8909bda50bfccb07a607ec406c70638454dae
 
        This grant names only the staged index above; push is never covered.
@@ -167,6 +169,7 @@ is spent: the reviewer is a stand-in script.
      Polyctl-Tree: fee8909bda50bfccb07a607ec406c70638454dae
      Polyctl-Verification: V-1791663275
      Polyctl-Review: 2026-10-10-231436-88d8f85.md
+     Polyctl-Author: google
    $ polyctl commit-check --range HEAD~1..HEAD
        matches   71b33089c0d9  C-1791663277067680000 · tree fee8909bda50 · on record
      TRAILERS MATCH  1 commit(s) checked in HEAD~1..HEAD

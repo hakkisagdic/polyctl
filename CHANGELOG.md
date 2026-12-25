@@ -12,6 +12,12 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ## [Unreleased]
 
+### Behaviour changes
+
+- A reviewer's independence is judged by who wrote the staged candidate, not by the implementer role. `polyctl review` and `polyctl review submit` take `--author FAMILY[,model=MODEL][,tool=ADAPTER]`, once for each family that wrote part of it; the statement is recorded for those exact bytes, with who made it, in `.polyctl/ledger/authors.jsonl`, the review, the grant and the commit's new `Polyctl-Author` trailer. A reviewer or fallback of a stated family is skipped and the next one asked, and a family polyctl does not know is refused (`review.author_families` adds one). It is a claim, not proof ([roles](docs/roles.md#who-wrote-the-candidate)) (FAB-4945).
+- With no `--author`, a review is recorded and shown as `author not established`, never as another model family. **For this release `polyctl review` and `polyctl commit-ok` only warn, naming the slice and the session; the next release refuses such a candidate.** `polyctl config set review.unstated_author refuse --by <name>` refuses it now. Reviews recorded before this read `author not recorded` and are treated the same (FAB-4945).
+- A commit landed with a `Polyctl-Author` trailer does not match under `polyctl commit-check --range` of an older polyctl, which knows no such trailer: upgrade polyctl where CI runs that check before you land with this version. Commits from before it still match (FAB-4945).
+
 ### Contributing
 
 - A pull request has one required test check, `inis-test`, and one reading check, `inis-okuma`: a change waits until someone other than its writer has read that exact commit, unless it touches only documents or adds lines to tests, and the label `inis-beklet` holds a change back. `.github/landing/README.md` has the rules (FAB-5107).

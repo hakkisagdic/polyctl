@@ -2832,11 +2832,12 @@ def _implementer_engines(cfg):
 
 
 def _author_families(author):
-    """The model families that wrote a waived range: as its grant recorded, and as a person named it."""
+    """The model families that wrote a waived range: as its grant recorded, and as a person named it. A grant whose
+    candidate had several stated authors records them on one line (FAB-4945)."""
     author = author if isinstance(author, dict) else {}
     stated = author.get("stated") if isinstance(author.get("stated"), dict) else {}
-    return sorted({str(value).strip().lower() for value in (author.get("family"), stated.get("family"))
-                   if str(value or "").strip()})
+    return sorted({name.strip().lower() for value in (author.get("family"), stated.get("family"))
+                   for name in str(value or "").split(",") if name.strip()})
 
 
 def _author_line(author):
@@ -2955,19 +2956,20 @@ def _resolve_matrix(cfg, **kwargs):
     return resolution
 
 
-def _review_tier(cfg, route, sessions=None, author=None):
+def _review_tier(cfg, route, sessions=None, author=None, authorship=None):
     """(tier, None), or (None, why): the tier a reviewer route stands in where no matrix decides (REVIEW-TIERS)."""
-    tier, _, why = _review_decision(cfg, route, sessions, author)
+    tier, _, why = _review_decision(cfg, route, sessions, author, authorship)
     return tier, why
 
 
-def _review_decision(cfg, route, sessions=None, author=None):
+def _review_decision(cfg, route, sessions=None, author=None, authorship=None):
     """(tier, refusal code, refusal words) for a reviewer route where no matrix decides (REVIEW-TIERS).
 
     What the route and the implementer - or a waived range's author - say about themselves is
     gathered here: session, family, model, engine. Which tier that makes is decided by
     tiers.tier alone, and a refusal reads as it always did. A route never stands in the
-    person tier: only `polyctl person-review` records one.
+    person tier: only `polyctl person-review` records one. A staged candidate whose author was
+    stated (`authorship`) is held to that author, and the implementer role to nothing (FAB-4945).
     """
     from . import tiers as T
     if not isinstance(route, dict):
@@ -2984,6 +2986,9 @@ def _review_decision(cfg, route, sessions=None, author=None):
     if author is not None:
         # A waived range is held to the family that wrote it, and no opt-in reaches it (#65).
         subject, same_family = {"range": True, "families": _author_families(author)}, False
+    elif _stated(authorship):
+        subject = {"stated": _stated(authorship), "families": A.authorship_families(authorship)}
+        same_family = _same_family_opt_in(cfg) is not None
     else:
         impl = cfg.get("implementer") or {}
         subject = {"known": bool(impl), "family": _stated_family(impl),
@@ -3014,6 +3019,10 @@ def _tier_refusal_text(code, reviewer, subject, why=None):
         "engine": f"it runs the implementer's own engine ({reviewer.get('engine')})",
     }.get(base, base)
     more = {
+        "model-unnamed": "and its model or the author's is not named, so it cannot be shown to be another model of that "
+                         "family",
+        "model": f"and it runs the author's own model ({reviewer.get('model')})",
+    }.get(detail) if base == "author-family" else {
         "families": "and the two do not declare one model family, so it cannot be shown to be another model "
                     "of the implementer's family",
         "model-unnamed": f"and {'the implementer' if not subject.get('model') else 'it'} names no model, so it "
@@ -3042,7 +3051,9 @@ def _recorded_review_tier(cfg, evidence, reviewer_id):
     A person's review is checked for what makes it one: its transport and a person's name that
     is no agent's. A model's review is judged again by the configured route its id names, and
     must stand in the tier it was recorded in: a reviewer that became the implementer's
-    family, or an opt-in that was withdrawn, grants nothing on an old review.
+    family, or an opt-in that was withdrawn, grants nothing on an old review. It is held to the authors
+    stated for its candidate, in the review or since; a review with none is never "another model family", also
+    one recorded so before authors were stated (FAB-4945).
     """
     from . import tiers as T
     evidence = evidence if isinstance(evidence, dict) else {}
@@ -3055,10 +3066,20 @@ def _recorded_review_tier(cfg, evidence, reviewer_id):
         if by.lower() in _agent_names(cfg):
             return None, f"its person, {by}, is the name of an agent or a role"
         return T.tier({"person": True}, {})
-    tier, refused = _review_tier(cfg, _configured_reviewer(cfg, reviewer_id))
+    try:
+        authorship = _candidate_authorship(cfg, evidence.get("candidate") or {}, evidence.get("authorship"))
+    except Exception as exc:
+        return None, f"the record of who wrote the candidate cannot be read: {exc}"
+    stated = _stated(authorship)
+    # Which model answered a request a person carried is that person's word: it declares no family to hold to an author.
+    carried = evidence.get("transport") == "human-carried"
+    tier, refused = _review_tier(cfg, _configured_reviewer(cfg, reviewer_id), authorship=None if carried else authorship)
     if refused:
         return None, refused
-    if recorded in T.TIERS and tier != recorded and (tier is not None or recorded == T.SAME_FAMILY):
+    tier, recorded = T.held_to(tier, stated), T.held_to(recorded, stated)
+    if recorded == T.UNESTABLISHED and tier == T.INDEPENDENT:
+        recorded = tier                                 # its author was stated after it ran, and is another family
+    if recorded in T.TIERS + (T.UNESTABLISHED,) and tier != recorded and (tier is not None or recorded == T.SAME_FAMILY):
         return None, (f"it was recorded as {T.label(recorded)} and stands in {T.label(tier) or 'no tier'} now; "
                       "review the candidate again")
     if recorded is None and tier == T.SAME_FAMILY:
@@ -3889,6 +3910,16 @@ def cmd_review_submit(cfg, args):
             print(f"{C['red']}refused{C['reset']}: {elsewhere[0]['id']} is in flight in this worktree for slice "
                   f"{elsewhere[0].get('slice')}; one slice per worktree")
             return 2
+        warned = []
+        authorship, refused = _review_authorship(cfg, args, say=warned.append)
+        if refused or (authorship or {}).get("candidate") != candidate["digest"]:
+            print(f"{C['red']}refused{C['reset']}: "
+                  f"{refused or 'the staged candidate changed while it was submitted; submit it again'}")
+            return 2
+        nobody = _author_leaves_none(cfg, authorship)
+        if nobody:
+            print(f"{C['red']}refused{C['reset']}: {nobody}")
+            return 2
         rid = _claim_review_id(root)
         index = os.path.join(_reviews_dir(root), f"{rid}.index")
         pinned = subprocess.run([A.git_binary(), "read-tree", candidate["index_tree"]], cwd=root, capture_output=True,
@@ -3913,6 +3944,7 @@ def cmd_review_submit(cfg, args):
                  "candidate": candidate["digest"], "changed_paths": candidate["changed_paths"],
                  "boundary": boundary, "boundary_source": source, "paths": getattr(args, "paths", None),
                  "slice": slice_id, "worktree": root, "index": index, "submitted_at": submitted,
+                 "authorship": authorship,
                  "phase": {"what": "starting", "on": "its runner has not reported yet", "since": submitted}}
         _write_review_state(root, state)
     # Told before the run starts, so a run that ends at once is never told first (EVENTS-LOG).
@@ -3929,6 +3961,8 @@ def cmd_review_submit(cfg, args):
     print(rid)
     print(f"{C['dim']}tree {candidate['index_tree']} pinned; `polyctl reviews` shows it, "
           f"`polyctl review collect {rid}` takes the verdict{C['reset']}")
+    for line in warned:
+        print(line)
     return 0
 
 
@@ -4180,6 +4214,7 @@ def cmd_review_collect(cfg, args):
     print(f"{C['b']}{state['id']}{C['reset']}  {state.get('state')}  slice {state.get('slice')}  "
           f"verdict {state.get('verdict') or '—'}"
           + (f"  {C['yellow']}{T.label(state.get('tier'))}{C['reset']}" if T.weaker(state.get("tier")) else ""))
+    print(f"  author: {_authorship_line(state.get('authorship'))}")
     if state.get("artefact"):
         print(f"  review: {cfg.get('reviews', 'semantic-review')}/{state['artefact']}")
     if state.get("reason"):
@@ -4209,6 +4244,7 @@ def cmd_reviews(cfg, args):
         print(f"  {A.shown_text(state['id'])}  {A.shown_text(shown):<11} {A.shown_text(state.get('slice') or '—'):<18} "
               f"{_elapsed(ended - state.get('submitted_at', ended)):>8}  {A.shown_text(state.get('verdict') or doing)}"
               f"{'  ' + T.label(state.get('tier')) if T.weaker(state.get('tier')) else ''}"
+              f"{_submitted_author(state)}"
               f"{'  collected' if state.get('collected_at') else ''}")
     return 0
 
@@ -4240,7 +4276,9 @@ def _work_review_refusals(cfg, profile, evidence, resolution=None):
         identities = [evidence.get("reviewer") or {}, extra.get("reviewer") or {}]
         routes = [_configured_reviewer(cfg, identity.get("id")) or {} for identity in identities]
         for item, identity in zip((evidence, extra), identities):
-            tier, refusal = _recorded_review_tier(cfg, item, identity.get("id"))
+            tier, refusal = _recorded_review_tier(
+                cfg, dict(item, candidate=evidence.get("candidate"), authorship=evidence.get("authorship")),
+                identity.get("id"))
             if refusal:
                 reasons.append(f"enterprise reviewer is no longer eligible: {refusal}")
     families = [_work_reviewer_family(route, strict) for route in routes]
@@ -4257,7 +4295,7 @@ def _work_review_refusals(cfg, profile, evidence, resolution=None):
     return reasons
 
 
-def _second_work_review(cfg, chain, first, prompt, diff_bytes, tree, treeless, strict, criteria):
+def _second_work_review(cfg, chain, first, prompt, diff_bytes, tree, treeless, strict, criteria, authorship=None):
     """Ask another eligible family the whole boundary and retain its own evidence (AIDLC-1)."""
     family = _work_reviewer_family(first["used"], strict)
     other = [route for route in chain if _work_reviewer_family(route, strict)
@@ -4288,8 +4326,9 @@ def _second_work_review(cfg, chain, first, prompt, diff_bytes, tree, treeless, s
     if strict:
         extra["reviewer_identity"] = used["identity"]
     else:
+        from . import tiers as T
         extra["reviewer"] = {"id": used.get("id"), "family": used.get("family")}
-        extra["review_tier"] = _review_tier(cfg, used)[0]
+        extra["review_tier"] = T.held_to(_review_tier(cfg, used, authorship=authorship)[0], _stated(authorship))
         problem = _tool_review_evidence(extra, used, invocation["attempt"])
         if problem:
             return None, None, problem
@@ -4379,6 +4418,15 @@ def _cmd_review_bare(cfg, args):
         print(f"{C['red']}No reviewer may review this range:{C['reset']} the family of the model that "
               "wrote it is not established.")
         return 2
+    # Who wrote the staged candidate, as stated for exactly its bytes; a landed range has `author` (FAB-4945).
+    if commits and getattr(args, "authors", None):
+        print(f"{C['red']}--author goes with a staged candidate{C['reset']}: a waived range's author is named with "
+              "polyctl catchup --author-family <family> --by <name>")
+        return 2
+    authorship, unstated = (None, None) if commits else _review_authorship(cfg, args, person=bool(person))
+    if unstated:
+        print(f"{C['red']}refused{C['reset']}: {unstated}")
+        return 2
     # A reviewer command no person has accepted reviews nothing: the review stops before a prompt is built, as it read
     # the configuration, whatever the file holds now (ROUTE-ARGV).
     A.hold_unseen_routes(root, cfg)
@@ -4391,7 +4439,7 @@ def _cmd_review_bare(cfg, args):
     if strict:
         try:
             matrix_resolution = _resolve_matrix(cfg, require_independent=True,
-                                                author_families=_author_families(author))
+                                                author_families=_author_families(author), stated=_stated(authorship))
         except M.MatrixError as exc:
             print(f"{C['red']}{C['b']}CONFIGURATION ERROR{C['reset']}")
             for problem in exc.problems:
@@ -4415,7 +4463,12 @@ def _cmd_review_bare(cfg, args):
             print("output shares its own blind spots. A person can review the candidate instead:")
             print(f"polyctl person-review --by <name>{C['reset']}")
             return 1
-        refused = None if carried or person else _reviewer_ineligible(cfg, rv, author=author)
+        past_authors, kin = _reviewers_past_authors(cfg, authorship) \
+            if _stated(authorship) and not carried and not person else (None, [])
+        if past_authors == []:
+            print(f"{C['red']}refused{C['reset']}: {_no_reviewer_past_authors(authorship, kin)}")
+            return 2
+        refused = None if carried or person or past_authors else _reviewer_ineligible(cfg, rv, author=author)
         if refused:
             print(f"{C['red']}refused{C['reset']}: {_tier_refusal(refused, author)}")
             return 2
@@ -4470,6 +4523,12 @@ def _cmd_review_bare(cfg, args):
             "candidate": candidate, "scope": scope,
             "diff_digest": "sha256:" + A.hashlib.sha256(diff_bytes).hexdigest(),
         }
+        if (authorship or {}).get("candidate") != candidate["digest"]:
+            # A statement is about the bytes it was made for, and these are others.
+            print(f"{C['red']}refused{C['reset']}: the staged candidate changed while polyctl looked up who wrote it; "
+                  "review it again")
+            return 2
+        evidence["authorship"] = authorship
         if carried is not None:
             # A carried answer is about the bytes its request was made for, as polyctl kept them outside the tree: the
             # collect compared the candidate once, and bytes staged since are measured here, where the review is
@@ -4609,8 +4668,10 @@ def _cmd_review_bare(cfg, args):
         # Legacy selection remains byte-for-byte compatible when no matrix exists,
         # except that a fallback running as the implementer is never spawned (#60).
         sessions = _implementer_sessions(cfg)
-        chain = [] if person else [rv]
-        for fallback in [] if person else rv.get("fallbacks") or []:
+        for name, why in kin:
+            print(f"{C['dim']}reviewer {name} not run: {why}{C['reset']}")
+        chain = [] if person else past_authors or [rv]
+        for fallback in [] if person or past_authors else rv.get("fallbacks") or []:
             if not fallback.get("argv"):
                 continue
             refused = _reviewer_ineligible(cfg, fallback, sessions, author=author)
@@ -4812,7 +4873,8 @@ def _cmd_review_bare(cfg, args):
                 request = A.write_review_request(
                     root, cfg, candidate, scope, evidence.get("diff_digest"), boundary,
                     evidence.get("slice"), args.paths, treeless, criteria=criteria,
-                    threat_model=evidence.get("threat_model"), boundary_file=evidence.get("boundary_file"))
+                    threat_model=evidence.get("threat_model"), boundary_file=evidence.get("boundary_file"),
+                    written_by=A.authorship_families(authorship))
             except OSError as exc:
                 request = None
                 print(f"{C['dim']}no stand-in request was written: {exc}{C['reset']}")
@@ -4843,7 +4905,7 @@ def _cmd_review_bare(cfg, args):
     second_out = None
     if candidate is not None and work_profile["reviewer_families"] == 2:
         extra, second_out, problem = _second_work_review(
-            cfg, chain, invocation, prompt, diff_bytes, review_tree, treeless, strict, criteria)
+            cfg, chain, invocation, prompt, diff_bytes, review_tree, treeless, strict, criteria, authorship)
         if problem:
             print(f"enterprise not reviewed: {problem}")
             return 3
@@ -4862,7 +4924,9 @@ def _cmd_review_bare(cfg, args):
     # answer has none: which model answered is the person's word, not polyctl's.
     from . import tiers as T
     review_tier = T.PERSON if person else None if carried else used.get("tier") if strict \
-        else _review_tier(cfg, used, author=author)[0]
+        else _review_tier(cfg, used, author=author, authorship=authorship)[0]
+    if candidate is not None:
+        review_tier = T.held_to(review_tier, _stated(authorship))
     if review_tier:
         evidence["review_tier"] = review_tier
     if strict:
@@ -4914,7 +4978,7 @@ def _cmd_review_bare(cfg, args):
             "",
             A.review_evidence_line(evidence),
             f"- reviewer: `{A.review_header_value(reviewer_label)}`",
-        ] + _tool_review_lines(evidence) + _acp_review_lines(evidence) + [
+        ] + _author_header(authorship) + _tool_review_lines(evidence) + _acp_review_lines(evidence) + [
             f"- boundary: {A.review_header_value(boundary)}",
         ] + ([f"- re-asked: the first answer did not hold {', '.join(reasked)} once each; "
               "the second could not be read either"] if reasked else [])
@@ -5045,7 +5109,10 @@ def _cmd_review_bare(cfg, args):
             f"family: `{A.review_header_value(rv.get('family', '?'))}`"
             + ("  (carried by a person from a session polyctl did not run)" if carried
                else f"  (a person read the diff: {A.review_header_value(_person_line(person))})" if person
-               else "  (fallback — the primary reviewer was unavailable)" if rv is not primary else "")
+               else "" if rv is primary
+               else "  (fallback — the primary reviewer may not review this author's work)"
+               if past_authors and past_authors[0] is not primary
+               else "  (fallback — the primary reviewer was unavailable)")
         )
         implementer_line = _implementer_line(
             f"{impl.get('adapter') or '?'}/{(impl.get('session') or '')[:20]}"
@@ -5057,7 +5124,7 @@ def _cmd_review_bare(cfg, args):
               A.review_evidence_line(evidence),
               reviewer_line] + _tool_review_lines(evidence) + _acp_review_lines(evidence) + [
               f"- tier: {T.label(review_tier)}" if review_tier else "- tier: not established",
-              implementer_line,
+              implementer_line] + _author_header(authorship) + [
               f"- tree: `{A.tree_digest(root, cfg)}`",
               f"- boundary: {A.review_header_value(boundary)}"] + A.review_criteria_lines(evidence.get("criteria"))
     if context is not None:

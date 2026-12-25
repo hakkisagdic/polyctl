@@ -18,6 +18,7 @@ The ledger is the fix: an append-only record that outlives the messages.
 ├── verifications.jsonl  # what was actually measured, and by whom (hash-chained)
 ├── authority.jsonl      # hash-chained commit grants and refusals
 ├── reviews.jsonl        # hash-chained: each review artefact, its bytes and verdict
+├── authors.jsonl        # hash-chained: who is said to have written a staged candidate, and who said it
 ├── waivers.jsonl        # hash-chained: a person's waiver of a gate for a slice, and its closing
 ├── opt-ins.jsonl        # hash-chained: a person's opt-in into a weaker review tier, with login and terminal
 ├── merges.jsonl         # hash-chained: each merge-check run and the merge it vouches for
@@ -27,7 +28,8 @@ The ledger is the fix: an append-only record that outlives the messages.
 
 In every ledger whose rows decide the gate (`.polyctl/ledger/authority.jsonl`,
 `.polyctl/ledger/verifications.jsonl`, `.polyctl/ledger/waivers.jsonl`, `.polyctl/ledger/reviews.jsonl`,
-`.polyctl/ledger/decisions.jsonl`, `.polyctl/ledger/plans.jsonl`, `.polyctl/ledger/opt-ins.jsonl`), a row
+`.polyctl/ledger/decisions.jsonl`, `.polyctl/ledger/plans.jsonl`, `.polyctl/ledger/authors.jsonl`,
+`.polyctl/ledger/opt-ins.jsonl`), a row
 counts only when this machine's checkpoint store records `polyctl` appending it.
 
 ## Decisions
@@ -106,7 +108,7 @@ therefore also carries its `ordinal`, and every append records a write-ahead int
 new row's digest) in `~/.polyctl/ledger-checkpoints.json` before writing, then records the
 ledger's committed length and the digest of its last row after the write and clears the
 intent with it. Across every gate ledger (`authority`, `verifications`, `waivers`,
-`reviews`, `decisions`, `plans`, `opt-ins`), a row counts only within that attested prefix
+`reviews`, `decisions`, `plans`, `authors`, `opt-ins`), a row counts only within that attested prefix
 (the recorded count minus what a seal retired): rows past it are ignored on read, and a
 ledger with rows and no checkpoint entry on this machine returns none of them. Before
 writing, `append_chained_jsonl` takes back a single trailing row whose digest matches the
