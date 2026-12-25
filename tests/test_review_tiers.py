@@ -427,3 +427,23 @@ def test_the_single_harness_profile_initialises_once_a_tier_is_chosen(project, t
     cfg = A.load_config(str(person))
     assert "reviewer" not in cfg and cfg["implementer"]["adapter"] == "claude-code"
     assert cli._active_review_tier(cfg)[0].startswith("person review")
+
+
+def test_one_model_for_both_roles_is_refused_and_the_way_on_names_another(project, tmp_path, monkeypatch, capsys):
+    """FAB-5241: Codex's default and review model are one, and the refusal named the command it had just refused."""
+    monkeypatch.setattr(cli, "_invoke_reviewer_chain", lambda *args, **kwargs: pytest.fail("the reviewer was started"))
+    root = tmp_path / "one-harness"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    model = A.load_adapter("codex")["models"]
+    assert model["default"] == model["review"]
+
+    args = _init_args(profile=None, implementer="codex", agent="kiro", review_tier="same-family", by=PERSON)
+    assert cli.cmd_init({"root": str(root)}, args) == 1
+
+    out = _plain(capsys)
+    assert f"it runs the implementer's own model ({model['review']})" in out and not (root / ".polyctl").exists()
+    assert "polyctl init --implementer codex --review-tier same-family --by <name> --reviewer-model <another model>" in out
+    # Two models already, by the adapter: nothing to name.
+    args = _init_args(profile=None, implementer="claude-code", agent="kiro")
+    assert not any("--reviewer-model" in line for line in cli._init_tier_hints(args, str(root)))

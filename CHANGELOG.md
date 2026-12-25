@@ -40,6 +40,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ### Fixes
 
+- Where `polyctl init` refuses a reviewer that runs the implementer's own model, as with `--implementer codex --review-tier same-family`, the way on it prints names `--reviewer-model <another model>`; it named the command it had just refused (FAB-5241).
 - A bot token broken when `~/.polyctl/telegram.json` was edited by hand no longer reaches the poller's log or a notice inside an error text: it is not sent, and the error names the file and `polyctl telegram setup` ([telegram](docs/telegram.md)) (FAB-791).
 - `polyctl mcp serve` writes nothing but the protocol to standard output: calling `polyctl_watchdog` put the lines of its dry cycle between the replies, which a client reads as broken messages. They go to standard error (FAB-792).
 - `work_types.<type>.required_sections` in `.polyctl/config.json` no longer makes `verify`, `review`, `commit-ok` and `slice add` refuse the configuration: the gates and the spec check read one table and refuse the same unknown fields and wrong values ([slices](docs/slices.md#work-types)) (FAB-5266).

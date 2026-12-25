@@ -464,7 +464,12 @@ def _init_tier_hints(args, root=None):
     lines = [f"{C['dim']}or, at init:{C['reset']}"]
     if other and other != profile:
         lines.append(f"polyctl init --profile {other}   a reviewer of another model family: the strongest tier")
-    lines.append(f"{base} --review-tier same-family --by <name>   another model of the same family, labeled "
+    # An adapter whose two models are one, as Codex's are, needs another named: the command as it stood is refused as the
+    # implementer's own model, and this line named it again (FAB-5241).
+    models = _models(args.implementer) if getattr(args, "implementer", None) and not profile else {}
+    named = " --reviewer-model <another model>" if models.get("review") and models["review"] == (
+        getattr(args, "model", None) or models.get("default")) else ""
+    lines.append(f"{base} --review-tier same-family --by <name>{named}   another model of the same family, labeled "
                  "weaker independence; a person opts in, on the record")
     lines.append(f"{base} --review-tier person   no model reviewer: a person reviews each candidate with "
                  "polyctl person-review --by <name>")
