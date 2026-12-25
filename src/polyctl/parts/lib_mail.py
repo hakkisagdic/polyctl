@@ -29,6 +29,13 @@ def _window_adapter():
 
 
 WINDOW_SECONDS = {"w": 7 * 86400, "d": 86400, "h": 3600, "m": 60, "s": 1}
+WINDOW_NAMES = {"daily": 86400, "weekly": 7 * 86400, "monthly": 30 * 86400}         # keyflip's words for the longer ones
+
+
+def window_length(name):
+    """How long the window keyflip calls `name` is, in seconds, or None for a name that tells none."""
+    counted = re.fullmatch(r"(\d+)([mhdw])", name or "")
+    return int(counted.group(1)) * WINDOW_SECONDS[counted.group(2)] if counted else WINDOW_NAMES.get(name)
 
 
 def provider_window(name):
@@ -49,8 +56,10 @@ def provider_window(name):
         m = re.search(r"(\d+)\s*%", line)
         if not m:
             continue
-        w = re.search(r"\b(\d+[hdw])\b", line)
-        r = re.search(r"resets?\s+(?:in\s+)?((?:\d+\s*[wdhms]\b\s*)+)", line)
+        # The window is named between the percentage and the reset: in "weekly  resets in 2d 3h" a search of the whole
+        # line took the 2d for it, and the window began in the future.
+        w = re.search(r"\b(\d+[mhdw]|daily|weekly|monthly)\b", re.split(r"\bresets?\b", line[m.end():])[0])
+        r = re.search(r"resets?\s+(?:in\s+)?((?:\d+\s*[wdhms]\s*)+)(?![A-Za-z])", line)
         secs = 0
         if r:
             for n, u in re.findall(r"(\d+)\s*([wdhms])", r.group(1)):
@@ -124,7 +133,9 @@ def rotate_if_exhausted(cfg, argv, who, on_wait=None):
         return {"ok": True, "provider": provider, "rotated": True,
                 "text": f"rotated through keyflip for the {who}: {provider} now {after['pct']}% used"}
     if done.returncode:
-        said = shown_text((done.stderr or done.stdout or b"").decode(UTF8, "replace").strip()[:200])
+        # It goes to a log and a phone: a sign-in it names is masked, as a token is.
+        said = (done.stderr or done.stdout or b"").decode(UTF8, "replace").strip()
+        said = shown_text(re.sub(r"[^\s@<>()\"']+@[^\s@<>()\"',;]+", "[address]", redact(said))[:200])
         return {"ok": False, "provider": provider, "rotated": False,
                 "text": f"{provider} is spent and keyflip could not rotate for the {who}: "
                         f"it ended with {done.returncode}" + (f" ({said})" if said else "")}
@@ -266,10 +277,8 @@ def fanout_verdict(root, cfg, agents, per_agent_tokens=None, provider=None):
         reasons.append(f"{agents} agents > max_agents {fc['max_agents']} — run in batches of "
                        f"{fc['max_agents']} and record each")
     now = time.time()
-    span = 5 * 3600
-    length = re.fullmatch(r"(\d+)([hdw])", (win or {}).get("window") or "")
-    if length:                                      # a window of days read as one of five hours forgot its limit hit
-        span = int(length.group(1)) * WINDOW_SECONDS[length.group(2)]
+    # A window of days read as one of five hours forgot its limit hit.
+    span = window_length((win or {}).get("window")) or 5 * 3600
     window_start = now - (span - win["resets_s"]) if win and win.get("resets_s") else now - span
     for r in reversed(fanout_history(root, 10)):
         if r.get("limit_hit") and r["at"] >= window_start:

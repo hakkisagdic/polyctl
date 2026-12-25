@@ -82,16 +82,34 @@ def test_mail_to_anyone_is_not_called_acknowledged_when_that_cannot_be_written(p
 
 def test_a_window_of_days_is_read_and_keeps_its_limit_hit(project, monkeypatch):
     monkeypatch.setattr(A, "_window_adapter", lambda: {"id": "x"})
-    said = ["Claude (Anthropic) 40%  7d  resets in 2d 3h 5m"]
+    said = ["Codex CLI (OpenAI) 40%  weekly  resets in 2d 3h"]            # the line keyflip prints
     monkeypatch.setattr(A, "quota", lambda _adapter: said)
-    window = A.provider_window("claude")
-    assert (window["window"], window["resets_in"], window["resets_s"]) == ("7d", "2d 3h 5m", 2 * 86400 + 3 * 3600 + 300)
+    window = A.provider_window("openai")
+    assert (window["window"], window["resets_in"], window["resets_s"]) == ("weekly", "2d 3h", 2 * 86400 + 3 * 3600)
     root, now = project["root"], time.time()
     A.record_fanout(root, 4, done=1, errors=3, tokens=10, note="session limit")
-    monkeypatch.setattr(A.time, "time", lambda: now + 86400)
-    assert A.fanout_verdict(root, project, 3, provider="claude")["verdict"] == "limit-hit-recently"
-    said[0] = "Claude (Anthropic) 4%  7d  resets in 6d 23h"             # a new window since
-    assert A.fanout_verdict(root, project, 3, provider="claude")["verdict"] == "ok"
+    for ago in (360, 3600, 86400):
+        monkeypatch.setattr(A.time, "time", lambda: now + ago)
+        assert A.fanout_verdict(root, project, 3, provider="openai")["verdict"] == "limit-hit-recently", ago
+    said[0] = "Codex CLI (OpenAI) 4%  weekly  resets in 6d 23h"         # a new window since
+    assert A.fanout_verdict(root, project, 3, provider="openai")["verdict"] == "ok"
+
+
+@pytest.mark.parametrize("line, name, length, resets", [
+    ("Claude (Anthropic) 40%  7d  resets in 2d 3h 5m", "7d", 7 * 86400, 2 * 86400 + 3 * 3600 + 300),
+    ("Claude (Anthropic) 40%  5h  resets in 4h43m", "5h", 5 * 3600, 4 * 3600 + 43 * 60),
+    ("Gemini 40%  daily  resets in 3h 1m", "daily", 86400, 3 * 3600 + 60),
+    ("Cursor 40%  monthly  resets in 12d", "monthly", 30 * 86400, 12 * 86400),
+    ("Codex 40%  2880m  resets in 1d", "2880m", 2 * 86400, 86400),
+    ("Kiro 40%  credits  resets in 2d", "?", None, 2 * 86400),
+    ("Codex 40%  weekly  resets in <1m", "weekly", 7 * 86400, 0),
+    ("Codex 40%  weekly", "weekly", 7 * 86400, 0),
+])
+def test_a_window_is_named_before_its_reset(monkeypatch, line, name, length, resets):
+    monkeypatch.setattr(A, "_window_adapter", lambda: {"id": "x"})
+    monkeypatch.setattr(A, "quota", lambda _adapter: [line])
+    window = A.provider_window(line.split()[0])
+    assert (window["window"], A.window_length(window["window"]), window["resets_s"]) == (name, length, resets)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake keyflip is a POSIX shell script")
@@ -99,14 +117,14 @@ def test_a_rotation_keyflip_refused_is_told_as_that(project, tmp_path, monkeypat
     Path(S.machine_path()).write_text(json.dumps({"keyflip": {"rotation": "on"}}), encoding="utf-8")
     script = tmp_path / "bin" / "keyflip"
     script.parent.mkdir()
-    script.write_text("#!/bin/sh\necho 'no other account' >&2\nexit 1\n", encoding="utf-8")
+    script.write_text("#!/bin/sh\necho 'no other account than jane.doe@example.invalid (jane)' >&2\nexit 1\n", encoding="utf-8")
     script.chmod(0o755)
     monkeypatch.setenv("PATH", str(script.parent) + os.pathsep + os.environ.get("PATH", ""))
     window = {"pct": 99, "window": "5h", "resets_in": "2h", "resets_s": 7200, "raw": "claude"}
     monkeypatch.setattr(A, "provider_window", lambda name="claude": window)
     told = A.rotate_if_exhausted(project, ["claude", "-p", "x"], "reviewer")
     assert (told["ok"], told["rotated"]) == (False, False)
-    assert told["text"].endswith("it ended with 1 (no other account)")
+    assert told["text"].endswith("it ended with 1 (no other account than [address] (jane))")
     monkeypatch.setattr(A, "provider_window", lambda name="claude": None)
     told = A.rotate_if_exhausted(project, ["claude", "-p", "x"], "reviewer")
     assert (told["ok"], told["text"]) == (True, "claude window unreadable")
@@ -150,6 +168,15 @@ def test_a_review_whose_runners_pid_went_to_another_process_is_not_in_flight(pro
     finally:
         child.kill()
         child.wait()
+
+
+def test_the_run_that_takes_a_review_keeps_when_its_process_started(project):
+    (Path(project["root"]) / ".polyctl" / "reviews").mkdir(parents=True, exist_ok=True)
+    cli._write_review_state(project["root"], {"id": "R-1", "state": "running", "submitted_at": 1})
+    taken, why = cli._claim_review_run(project["root"], "R-1", 5)
+    kept = cli._review_state(project["root"], "R-1")
+    assert why is None and kept["pid_start"] == taken["pid_start"] == A._process_start(os.getpid())
+    assert kept["pid_start"] and A.review_runner_alive(kept)
 
 
 def test_what_a_subagent_kept_as_a_session_of_its_own_spent_counts_in_the_budget(project, tmp_path, monkeypatch):
