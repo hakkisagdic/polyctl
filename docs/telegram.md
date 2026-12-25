@@ -42,6 +42,9 @@ holds the token, and each chat, `polyctl telegram setup --token-env NAME --chat 
 A token of another bot drops the poller's place in the messages, `~/.polyctl/telegram-offset`, which
 counts the old bot's updates; the same token keeps it.
 
+A token broken when that file was edited by hand is never sent: the poller's log says that it is no token, without
+quoting it, and `polyctl telegram setup` writes it again.
+
 The chat allowlist is not optional. An inbound channel without one is an authority
 surface open to whoever finds the bot.
 
@@ -54,7 +57,7 @@ nothing needs root. `polyctl telegram install` writes the unit, enables it, so t
 and starts it. The unit runs `polyctl telegram poll` by the absolute path of the program, with the PATH the
 watchdog's jobs get, and systemd starts it again ten seconds after it ends. The unit does not hold the bot's
 token, which stays in `~/.polyctl/telegram.json`. The poller's output goes to
-`~/.polyctl/telegram-<project>.log`.
+`~/.polyctl/telegram-<project>.log`, and what the poller creates only you can read (`UMask=0077`).
 
 - Run install again after you update or move polyctl: it writes the unit anew and restarts the poller.
 - When a step of systemd's fails, or the poller does not run afterwards, install says what systemd

@@ -263,6 +263,8 @@ Environment={path}
 # Started again ten seconds after it ends, whatever ended it, as a launchd job's KeepAlive does.
 Restart=always
 RestartSec=10
+# The messages and the log it writes are the person's: a user manager's umask leaves them readable by everyone.
+UMask=0077
 StandardOutput=append:{log}
 StandardError=append:{log}
 

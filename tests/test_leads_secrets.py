@@ -205,6 +205,32 @@ def test_what_telegram_refuses_is_said_without_the_token(project, conf, monkeypa
     assert TOKEN not in out and not conf.exists()
 
 
+@pytest.mark.parametrize("broken", [TOKEN[:20] + "\n" + TOKEN[20:], TOKEN[:20] + " " + TOKEN[20:], TOKEN + "\t", 12345])
+def test_a_token_broken_by_hand_reaches_neither_the_poller_s_log_nor_a_notice(project, conf, monkeypatch, capsys, broken):
+    """FAB-791: urllib refuses a URL with such a token, and its error quoted the URL into both."""
+    conf.parent.mkdir(parents=True)
+    conf.write_text(json.dumps({"token": broken, "chats": ["42"]}), encoding="utf-8")
+    monkeypatch.setattr(telegram, "API", "http://127.0.0.1:9/bot{token}/{method}")          # never Telegram itself
+    told = []
+    monkeypatch.setattr(A, "record_notice", lambda root, title, body, **more: told.append(body))
+    monkeypatch.setattr(sys, "argv", ["polyctl-telegram", "-C", project["root"], "--once"])
+
+    assert telegram.main() == 1 and telegram.send("hello", project["root"]) == 0
+
+    said = _plain(capsys) + "".join(told)
+    assert said.count("is not one as @BotFather gives it") == 2
+    assert TOKEN[20:] not in said and "/bot" not in said and str(broken) not in said
+
+
+def test_a_token_an_error_quotes_is_taken_out_of_it(monkeypatch):
+    def refuse(request, timeout):
+        raise OSError(f"cannot reach {request.full_url}")
+    monkeypatch.setattr(telegram.urllib.request, "urlopen", refuse)
+
+    assert telegram.api({"token": TOKEN}, "getMe") == {
+        "ok": False, "error": "cannot reach https://api.telegram.org/bot<token>/getMe"}
+
+
 # ---- the poller: refused where polyctl schedules none --------------------------------------------
 
 @pytest.mark.parametrize("scheduler, said", [
