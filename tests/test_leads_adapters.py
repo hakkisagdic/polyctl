@@ -434,6 +434,27 @@ def test_an_import_refuses_an_item_a_board_line_cannot_carry_and_keeps_its_file(
     assert out.count("REFUSED") == 2 and "2 refused" in out
 
 
+def test_an_import_that_passes_a_pull_file_over_exits_1_keeps_it_and_imports_the_rest(project, tmp_path, capsys):
+    """FAB-851: a pull file that could not be read, or was bound to another root, was named and the exit was 0; one
+    holding a list ended the import with an error and nothing on the board."""
+    root = project["root"]
+    good = _inbox(root, [{"id": "T-1", "title": "fine", "acceptance": "it saves"}])
+    kept = [_write(root, ".polyctl/inbox/a-broken.json", "{"), _write(root, ".polyctl/inbox/b-list.json", "[1]"),
+            _write(root, ".polyctl/inbox/c-foreign.json",
+                   json.dumps({"source": "tracker", "bound_root": str(tmp_path / "elsewhere"),
+                               "items": [{"id": "T-9", "title": "theirs", "acceptance": "x"}]}))]
+
+    assert cli.cmd_source(project, SimpleNamespace(action="import")) == 1
+
+    out = capsys.readouterr().out
+    assert [item["id"] for item in A.board(root)["queued"]] == ["T-1"]
+    assert all(os.path.exists(path) for path in kept) and not os.path.exists(good)
+    assert "3 pull file(s) not imported" in out
+    for path in kept:
+        os.remove(path)
+    assert cli.cmd_source(project, SimpleNamespace(action="import")) == 0
+
+
 # ---- a hold's release, and the board ------------------------------------------------------------------------------
 
 def test_a_release_writes_its_note_before_the_hold_goes(project, monkeypatch):
