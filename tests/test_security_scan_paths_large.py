@@ -1,3 +1,4 @@
+# gate: kritik
 """Tests for streaming large-file scans and skipped/truncated reporting in scan_paths (FAB-1001)."""
 import json
 from types import SimpleNamespace

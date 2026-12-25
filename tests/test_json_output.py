@@ -1,3 +1,4 @@
+# gate: kritik
 """`polyctl status`, `polyctl fleet` and `polyctl notices` print their facts as one JSON document with --json (JSON-OUTPUT).
 
 A program that wanted what the panel shows had to read the panel: strip its colours, find its

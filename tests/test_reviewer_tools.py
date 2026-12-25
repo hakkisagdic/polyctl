@@ -13,7 +13,7 @@ def _bare(root):
 
 def test_the_reviewer_polyctl_writes_starts_no_mcp_server_on_either_path(project):
     root = project["root"]
-    for reviewer_model in (None, "gpt-6-luna"):
+    for reviewer_model in (None, "model-b"):                     # the adapter's own, and one a person names
         _bare(root)
         args = SimpleNamespace(profile="agy-codex", implementer=None, model=None, effort=None,
                                reviewer_model=reviewer_model)

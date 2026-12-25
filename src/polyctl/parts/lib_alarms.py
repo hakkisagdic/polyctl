@@ -330,11 +330,12 @@ def project_key(root):
     A project's name belongs to its resolved path in the machine registry. A new
     project takes its basename - the name its files already had, so an existing
     install keeps them - unless a path that is still a polyctl project holds that
-    name, compared without case because launchd labels are lower-cased; then it
-    takes the basename and at least eight hex digits of its resolved path,
-    lengthened until no live project holds it (TRIAGE-2-MEDIUM). The name is
-    also written to `.polyctl/project-key` with the path, so a lost registry gives
-    each project its own name back and a copied `.polyctl/` does not claim another's.
+    name, compared without case because launchd labels are lower-cased, or the name
+    is one `projects add --key` refuses, such as `--` (FAB-4759); then it takes the
+    basename and at least eight hex digits of its resolved path, lengthened until no
+    live project holds it (TRIAGE-2-MEDIUM). The name is also written to
+    `.polyctl/project-key` with the path, so a lost registry gives each project its own
+    name back and a copied `.polyctl/` does not claim another's.
     A directory with no `.polyctl/` is not a polyctl project: it gets its basename and
     nothing is written. A linked git worktree of a governed project resolves to its
     main checkout's project key, never a new project named after the worktree folder
@@ -361,7 +362,7 @@ def project_key(root):
             if mine is None:
                 held = {name.lower() for name, row in known.items()
                         if row.get("root") != real and os.path.isdir(os.path.join(row["root"], ".polyctl"))}
-                mine = _select_project_key(real, base, held)
+                mine = _select_project_key(real, base, held, require_usable_base=True)
                 known = {name: row for name, row in known.items() if name.lower() != mine.lower()}
                 known[mine] = {"root": real, "at": int(time.time())}
                 replace_file_durably(registry, json.dumps(known, indent=1, sort_keys=True).encode("utf-8"))
@@ -794,14 +795,16 @@ def _registry_forget_command(key):
 
 
 def _forget_undo_command(key, old_row):
+    """The commands that bring a forgotten row back under `key`; `add` picks a key it would refuse as `--key` itself."""
     import shlex
     root_str = str(old_row["root"])
     at = old_row.get("at")
     at_opt = f" --at {at}" if isinstance(at, int) and not isinstance(at, bool) else ""
+    key_opt = f" {shlex.quote('--key=' + key)}" if _usable_key(key) else ""
     if root_str.startswith("-"):
-        parts = [f"polyctl -g projects add {shlex.quote('--key=' + key)}{at_opt} -- {shlex.quote(root_str)}"]
+        parts = [f"polyctl -g projects add{key_opt}{at_opt} -- {shlex.quote(root_str)}"]
     else:
-        parts = [f"polyctl -g projects add {shlex.quote(root_str)} {shlex.quote('--key=' + key)}{at_opt}"]
+        parts = [f"polyctl -g projects add {shlex.quote(root_str)}{key_opt}{at_opt}"]
     for field in REGISTRY_FIELDS:
         if field in old_row:
             parts.append(_registry_set_command(key, field, old_row[field]))
@@ -899,7 +902,11 @@ def registry_unset_field(key, field, by=None):
 
 
 def registry_forget(key, by=None):
-    """Remove `key` from projects.json under lock and emit a reversible `registry-set` event; returns `old_row`."""
+    """Remove `key` from projects.json under lock and emit a reversible `registry-set` event; returns `old_row`.
+
+    A key an older polyctl recorded and `add` now refuses, such as `--`, does not come back: the undo names
+    the key the project would be registered under today (FAB-4759).
+    """
     from .storage import _exclusive_lock
     registry = project_registry_path()
     with _exclusive_lock(registry + ".lock"):
@@ -908,8 +915,9 @@ def registry_forget(key, by=None):
         if not isinstance(row, dict) or not row.get("root"):
             raise KeyError(key)
         old_row = dict(known.pop(key))
+        undo_key = key if _usable_key(key) else _choose_registry_key(known, str(old_row["root"]))
         _write_registry_raw(registry, known)
-    _emit_registry_event_or_raise(key, old_row, None, _forget_undo_command(key, old_row), by=by)
+    _emit_registry_event_or_raise(key, old_row, None, _forget_undo_command(undo_key, old_row), by=by)
     return old_row
 
 

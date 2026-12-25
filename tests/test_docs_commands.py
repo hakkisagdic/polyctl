@@ -1,3 +1,4 @@
+# gate: kritik
 """Every `polyctl` invocation a document shows is one the parser accepts (DOCS-COMMANDS).
 
 docs/recovery.md sent a reader coming back to a project to `polyctl since --slice

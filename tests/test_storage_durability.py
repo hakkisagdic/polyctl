@@ -1,3 +1,4 @@
+# gate: kritik
 """Storage barriers survive interrupted writers; mail creation refuses links on Windows (WINDOWS-TESTS-7)."""
 import errno
 import json

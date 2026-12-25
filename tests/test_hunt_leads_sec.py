@@ -1,3 +1,4 @@
+# gate: kritik
 """The bug hunter's leads on how polyctl handles a secret, each read against the code and held (HUNT-LEADS-SEC).
 
 The bug hunter read src/polyctl on 2026-10-12 and sent six leads on secrets. Five were real. The account lookup sent the

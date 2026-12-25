@@ -39,7 +39,7 @@ polyctl 0.7.0 macOS üzerinde geliştirilir ve desteklenir; Linux CI'da test pak
 pip install polyctl          # ya da: uv tool install polyctl
 cd deponun-yolu
 polyctl start                             # her adımdan önce sorar; --yes yalnız kişi gerektirmeyen adımları koşturur
-polyctl init --profile agy-codex          # elle: agy (Gemini 4 Argon) yazar, Codex (gpt-6-luna) gözden geçirir; ya da codex-agy, claude-codex
+polyctl init --profile agy-codex          # elle: agy (Gemini 4 Argon) yazar, Codex (gpt-6.3-astra) gözden geçirir; ya da codex-agy, claude-codex
 git add .polyctl-project .gitignore && git commit -m "adopt polyctl"
 polyctl hooks install                     # bundan sonra yalnızca yetki verilmiş aday commit edilir
 ```
@@ -57,10 +57,10 @@ polyctl commit -m "feat: ne değişti"      # commit et; trailer'larıyla o kan�
 [Başlarken](docs/getting-started.md) bunu adım adım anlatır; `polyctl prove` güvenceleri anlatmak
 yerine atılacak bir adayda koşturur. [Profiller](docs/profiles.md) farklı ailelerden üç hazır
 kurulum sunar — `agy-codex` (`antigravity` `verified: full`, Gemini 4 Argon uygulayıcı ve `codex`
-`verified: partial`, `gpt-6-luna` gözden geçiren), `codex-agy` (`codex` `verified: partial`,
-`gpt-6-astra` uygulayıcı ve `antigravity` `verified: full`, Gemini 4 Argon salt okunur gözden
+`verified: partial`, `gpt-6.3-astra` gözden geçiren), `codex-agy` (`codex` `verified: partial`,
+`gpt-6.3-astra` uygulayıcı ve `antigravity` `verified: full`, Gemini 4 Argon salt okunur gözden
 geçiren ajanı) ve `claude-codex` (`claude-code` `verified: full` uygulayıcı ve `codex` `verified:
-partial`, `gpt-6-luna` gözden geçiren); her birinde mimar `claude-code` (`verified: full`). Her rol
+partial`, `gpt-6.3-astra` gözden geçiren); her birinde mimar `claude-code` (`verified: full`). Her rol
 için tek harness kullanıyorsan (`--implementer claude-code`) `polyctl init` bir
 [gözden geçirme katmanı](docs/roles.md#review-tiers) ister: aynı aileden başka bir model ("daha
 zayıf bağımsızlık" etiketiyle) ya da bir kişi.

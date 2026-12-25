@@ -826,6 +826,70 @@ def test_key_of_two_dashes_is_refused_and_its_directory_gets_a_suffix(tmp_path, 
     assert A.project_registry() == {}
 
 
+def test_a_directory_named_two_dashes_gets_a_suffix_on_first_use_and_its_forget_can_be_undone(
+        tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+    proj = _make_project(tmp_path, "--")
+    real = os.path.realpath(str(proj))
+    expected = f"---{hashlib.sha256(real.encode('utf-8')).hexdigest()[:8]}"
+
+    assert A.next_project_key(str(proj)) == expected
+    assert A.project_registry() == {}
+    assert A.project_key(str(proj)) == expected
+    before = A.project_registry()
+    assert before[expected]["root"] == real
+
+    assert cli.main(["-g", "projects", "forget", "--", expected]) == 0
+    assert A.project_registry() == {}
+    for cmd in _split_undo_chain(_read_events_file(events_file)[-1]["undo"]):
+        assert cli.main(cmd[1:]) == 0
+    assert "usage:" not in capsys.readouterr().out
+    assert A.project_registry() == before
+
+
+def test_a_key_of_two_dashes_an_older_release_recorded_is_kept_until_a_person_forgets_it(
+        tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+    proj = _make_project(tmp_path, "--")
+    real = os.path.realpath(str(proj))
+    (proj / ".polyctl" / A.PROJECT_KEY_FILE).write_text(json.dumps({"key": "--", "root": real}), encoding="utf-8")
+    row = {"root": real, "at": 100, "state": "archived", "tier": 2}
+    reg = pinned_home / ".polyctl" / "projects.json"
+    reg.parent.mkdir(parents=True)
+    reg.write_text(json.dumps({"--": row}), encoding="utf-8")
+    expected = f"---{hashlib.sha256(real.encode('utf-8')).hexdigest()[:8]}"
+
+    assert A.project_key(str(proj)) == A.next_project_key(str(proj)) == "--"      # its files are under this name
+
+    assert cli.main(["-g", "projects", "forget", "--", "--"]) == 0
+    assert A.project_registry() == {}
+    for cmd in _split_undo_chain(_read_events_file(events_file)[-1]["undo"]):
+        assert cli.main(cmd[1:]) == 0
+    assert "usage:" not in capsys.readouterr().out
+    assert A.project_registry() == {expected: row}
+    assert A.project_key(str(proj)) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows separates folders with a backslash")
+def test_the_undo_of_a_key_that_is_still_refused_lets_add_choose_it(tmp_path, pinned_home, monkeypatch, capsys):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("POLYCTL_EVENTS", str(events_file))
+    proj = _make_project(tmp_path, "a\\b")
+    key = A.project_key(str(proj))
+    A.registry_set_field(key, "tier", 3)
+    before = A.project_registry()
+
+    A.registry_forget(key)
+    undo = _split_undo_chain(_read_events_file(events_file)[-1]["undo"])
+    assert not any(token.startswith("--key") for token in undo[0])
+    for cmd in undo:
+        assert cli.main(cmd[1:]) == 0
+    capsys.readouterr()
+    assert A.project_registry() == before
+
+
 def test_select_project_key_honors_and_filters_recorded_key(tmp_path):
     proj = _make_project(tmp_path, "api")
     real = os.path.realpath(str(proj))
@@ -902,7 +966,7 @@ def test_project_key_and_next_project_key_agree_on_basename_collision(tmp_path, 
     first_real = os.path.realpath(str(first))
     second = _make_project(tmp_path / "personal", "api")
     assert A.project_key(str(first)) == "api"
-    assert calls == [(first_real, "api", False)]
+    assert calls == [(first_real, "api", True)]
     assert json.loads((first / ".polyctl" / A.PROJECT_KEY_FILE).read_text(encoding="utf-8")) == {
         "key": "api",
         "root": first_real,
@@ -911,7 +975,7 @@ def test_project_key_and_next_project_key_agree_on_basename_collision(tmp_path, 
     calls.clear()
     second_real = os.path.realpath(str(second))
     predicted = A.next_project_key(str(second))
-    assert calls == [(second_real, "api", False)]
+    assert calls == [(second_real, "api", True)]
     assert not (second / ".polyctl" / A.PROJECT_KEY_FILE).exists()
     assert second_real not in {row.get("root") for row in A.project_registry().values()}
     assert A._choose_registry_key(A.project_registry(), second_real) == predicted
@@ -920,7 +984,7 @@ def test_project_key_and_next_project_key_agree_on_basename_collision(tmp_path, 
     actual = A.project_key(str(second))
     digest = hashlib.sha256(second_real.encode("utf-8")).hexdigest()
     assert actual == predicted == f"api-{digest[:8]}"
-    assert calls[-1] == (second_real, "api", False)
+    assert calls[-1] == (second_real, "api", True)
     assert json.loads((second / ".polyctl" / A.PROJECT_KEY_FILE).read_text(encoding="utf-8")) == {
         "key": actual,
         "root": second_real,
@@ -938,7 +1002,7 @@ def test_project_key_and_next_project_key_agree_on_basename_collision(tmp_path, 
     assert A._choose_registry_key(A.project_registry(), third_real) == "api-custom"
     assert A.project_key(str(third)) == "api-custom"
     assert calls == [
-        (third_real, "api", False),
         (third_real, "api", True),
-        (third_real, "api", False),
+        (third_real, "api", True),
+        (third_real, "api", True),
     ]

@@ -19,7 +19,7 @@ def test_profile_writes_role_blocks_and_keeps_existing(project):
     assert cli._apply_profile(root, args) == ["implementer", "reviewer", "architect"]
     cfg = json.load(open(os.path.join(root, ".polyctl", "config.json"), encoding="utf-8"))
     assert cfg["implementer"]["adapter"] == "claude-code" and cfg["implementer"]["model"] == "claude-sonnet-5"
-    assert "--model" in cfg["reviewer"]["argv"] and "gpt-6-luna" in cfg["reviewer"]["argv"]
+    assert "--model" in cfg["reviewer"]["argv"] and "gpt-6.3-astra" in cfg["reviewer"]["argv"]
     grant = cfg["architect"]["argv"][-1]
     assert cfg["architect"]["session"] == "auto" and "Bash(polyctl status:*)" in grant and "Bash(polyctl:*)" not in grant
     # second run: nothing overwritten
@@ -27,6 +27,24 @@ def test_profile_writes_role_blocks_and_keeps_existing(project):
     json.dump(cfg, open(os.path.join(root, ".polyctl", "config.json"), "w", encoding="utf-8"))
     assert cli._apply_profile(root, args) == []
     assert json.load(open(os.path.join(root, ".polyctl", "config.json"), encoding="utf-8"))["implementer"]["model"] == "custom"
+
+
+def test_the_codex_profiles_run_and_review_on_the_adapters_model(project):
+    """FAB-5241: the command each Codex role starts with carries the adapter's model."""
+    for profile, role in (("codex-agy", "implementer"), ("agy-codex", "reviewer"), ("claude-codex", "reviewer")):
+        cfg, _ = cli._profile_config(project["root"], _init_args(profile=profile), {"project": "proj"})
+        ident, argv = A.turn_command(cfg, role)
+        assert ident == "codex" and argv[argv.index("--model") + 1] == "gpt-6.3-astra", (profile, argv)
+
+
+def test_no_shipped_file_names_a_retired_codex_model():
+    """FAB-5241: the package and the profiles page name only the Codex model in use."""
+    source = Path(A.__file__).resolve().parent
+    page = Path(__file__).resolve().parents[1] / "docs" / "profiles.md"
+    files = [path for path in source.rglob("*") if path.is_file() and path.suffix != ".pyc"] + [page]
+    retired = (b"gpt-6-astra", b"gpt-6-luna")
+    assert source / "adapters" / "codex.json" in files
+    assert [str(path) for path in files if any(name in path.read_bytes() for name in retired)] == []
 
 
 def test_agy_profile_with_effort(project):
@@ -59,17 +77,17 @@ def test_every_profile_pairs_shipped_adapters_of_different_families_and_engines_
     expected = {
         "agy-codex": (
             ("antigravity", "agy", "gemini-4-argon-high", "google", "full"),
-            ("codex", "gpt-6-luna", "openai", "partial"),
+            ("codex", "gpt-6.3-astra", "openai", "partial"),
             ("claude-code", "full"),
         ),
         "codex-agy": (
-            ("codex", "codex", "gpt-6-astra", "openai", "partial"),
+            ("codex", "codex", "gpt-6.3-astra", "openai", "partial"),
             ("antigravity", "gemini-4-argon-high", "google", "full"),
             ("claude-code", "full"),
         ),
         "claude-codex": (
             ("claude-code", "claude", "claude-sonnet-5", "anthropic", "full"),
-            ("codex", "gpt-6-luna", "openai", "partial"),
+            ("codex", "gpt-6.3-astra", "openai", "partial"),
             ("claude-code", "full"),
         ),
     }

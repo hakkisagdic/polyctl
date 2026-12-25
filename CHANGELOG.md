@@ -15,11 +15,18 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 ### Contributing
 
 - A pull request has one required test check, `inis-test`, and one reading check, `inis-okuma`: a change waits until someone other than its writer has read that exact commit, unless it touches only documents or adds lines to tests, and the label `inis-beklet` holds a change back. `.github/landing/README.md` has the rules (FAB-5107).
+- `POLYCTL_PREPUSH_SCOPE=affected` has the pre-push hook run the tests the pushed commits can reach and the critical ones (`# gate: kritik`) in place of the whole suite. It runs the whole suite, and prints why, wherever that selection cannot stand in for it. Unset, the hook runs as before (FAB-4847).
+
+### Behaviour changes
+
+- The Codex adapter's default and review model are both `gpt-6.3-astra`: `polyctl init --profile` writes it for the Codex implementer and reviewer, and a configuration that names another model keeps it. Codex as both implementer and `--review-tier same-family` reviewer now needs `--reviewer-model` (or `--model`) to name another Codex model, since a model never reviews its own work (FAB-5241).
 
 ### Fixes
 
 - The undo of `polyctl -g projects forget` brings the row back under its recorded key and registration time; before, a project whose key had a collision suffix came back under another key and its fields were lost or written to another project (FAB-4759).
 - `conform_adapter` accepts an optional `wait` timeout in seconds (default 30) and reports a timed-out harness run as `the harness timed out after <N> s` instead of the raw exception object, so tests running under heavy load can pass a generous wait while real runs keep the 30 s cap and logs distinguish timeouts from harness errors (FAB-5511).
+- A project folder named `--` is registered under `--` plus eight hex digits from its path on first use too, as `projects add` and `adopt` do, so its key can be given to every command. A `--` key an older release recorded stays until `polyctl -g projects forget -- --` removes it, and the undo of that brings the project back under the new key with its fields (FAB-4759).
+- `polyctl worktrees prune --yes` and `polyctl lane remove` archive the review folder the project configured (`reviews`) before they remove the worktree, where only one named `semantic-review` was; a name that is absolute or contains `..` is not copied and the plan says so. A mailbox or review folder inside another archived folder no longer stops the prune half way (FAB-5768).
 
 ## [0.8.2] - 2026-12-11
 

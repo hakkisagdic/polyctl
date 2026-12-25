@@ -57,6 +57,33 @@ parallel=""
 if [ "$workers" -gt 0 ] 2>/dev/null && "$PY" -c "import xdist" >/dev/null 2>&1; then
   parallel="-n $workers --dist loadfile"
 fi
+# POLYCTL_PREPUSH_SCOPE=affected runs the affected and the critical tests in place of the suite. Whatever
+# keeps the selection from standing in for it - a reason the selector gives, a selector that failed or
+# answered nothing, a value that is no scope - is said here, and the push goes on to the whole suite below.
+scope=${POLYCTL_PREPUSH_SCOPE:-full}
+if [ "$scope" = affected ]; then
+  if answer=$(printf '%s\n' "$refs" | "$PY" .githooks/changed_tests.py --affected); then
+    reasons=$(printf '%s\n' "$answer" | sed -n 's/^full: //p')
+    selected=$(printf '%s\n' "$answer" | sed -n '/^tests\//p')
+    if [ -z "$reasons$selected" ]; then
+      reasons="the selector named no test file"
+    fi
+  else
+    reasons="the selector failed"
+  fi
+  if [ -z "$reasons" ]; then
+    printf '%s\n' "$answer" | sed 's/^/pre-push: /'
+    # shellcheck disable=SC2086
+    if ! PYTHONDONTWRITEBYTECODE=1 "$PY" -m pytest -q -x $parallel $selected; then
+      echo "pre-push: tests failed; push refused"
+      exit 1
+    fi
+    exit 0
+  fi
+  printf '%s\n' "$reasons" | sed 's/^/pre-push: the whole suite runs: /'
+elif [ "$scope" != full ]; then
+  echo "pre-push: the whole suite runs: POLYCTL_PREPUSH_SCOPE is neither full nor affected: $scope"
+fi
 # What the pushed commits touch runs first, so a red there is known in a minute and
 # not at the end of the suite. The whole suite still runs after it.
 touched=$(printf '%s\n' "$refs" | "$PY" .githooks/changed_tests.py)

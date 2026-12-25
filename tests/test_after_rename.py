@@ -1,3 +1,4 @@
+# gate: kritik
 """What the mechanical rename (to polyctl) could not carry (POLYCTL-AFTER-RENAME, POLYCTL-AFTER-RENAME-2).
 
 1. `pctl` runs `polyctl` as the short command in pyproject.toml (`[project.scripts]`), the wheel's

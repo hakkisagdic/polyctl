@@ -36,7 +36,7 @@ The first step is `polyctl start`, the first-run wizard. The by-hand path remain
 pip install polyctl          # or: uv tool install polyctl
 cd your-repository
 polyctl start                             # asks before each step; --yes runs the steps that need no person
-polyctl init --profile agy-codex          # by hand: agy (Gemini 4 Argon) implements, Codex (gpt-6-luna) reviews; or codex-agy, claude-codex
+polyctl init --profile agy-codex          # by hand: agy (Gemini 4 Argon) implements, Codex (gpt-6.3-astra) reviews; or codex-agy, claude-codex
 git add .polyctl-project .gitignore && git commit -m "adopt polyctl"
 polyctl hooks install                     # from here on, only a granted candidate commits
 ```
@@ -54,10 +54,10 @@ polyctl commit -m "feat: what changed"    # commit it, bound to that evidence by
 [Getting started](docs/getting-started.md) goes through it step by step, and `polyctl prove` runs the
 guarantees on a throwaway candidate instead of describing them. [Profiles](docs/profiles.md)
 offers three cross-family presets — `agy-codex` (`antigravity` `verified: full`, Gemini 4 Argon
-implementer with `codex` `verified: partial`, `gpt-6-luna` reviewer), `codex-agy` (`codex`
-`verified: partial`, `gpt-6-astra` implementer with `antigravity` `verified: full` read-only
+implementer with `codex` `verified: partial`, `gpt-6.3-astra` reviewer), `codex-agy` (`codex`
+`verified: partial`, `gpt-6.3-astra` implementer with `antigravity` `verified: full` read-only
 reviewer agent on Gemini 4 Argon) and `claude-codex` (`claude-code` `verified: full` implementer
-with `codex` `verified: partial`, `gpt-6-luna` reviewer), each with a `claude-code` (`verified:
+with `codex` `verified: partial`, `gpt-6.3-astra` reviewer), each with a `claude-code` (`verified:
 full`) architect. With one harness for every role (`--implementer claude-code`), `polyctl init` asks
 for a [review tier](docs/roles.md#review-tiers): another model of the same family, labelled as
 weaker independence, or a person.
@@ -169,6 +169,12 @@ even when the CLI does not. Adding one is a JSON file; see
 
 The suite runs on Linux, macOS and Windows with Python 3.9 and 3.12, on hosted runners and
 locally before every push ([commands](docs/commands.md#tests)).
+
+`POLYCTL_PREPUSH_SCOPE` sets how much of it the pre-push hook of this repository runs. `full`, the default, is the
+tests the pushed commits touch and then the whole suite. `affected` is the tests those commits can reach and the
+critical ones, with no whole suite after them; where a selection cannot stand in for the suite, the hook says why and
+runs it all. `POLYCTL_PREPUSH_ANDON` may name a JSON file whose `state` is `red` while main is broken: `affected`
+then runs the whole suite too. [CONTRIBUTING.md](CONTRIBUTING.md#pre-push) has the rules.
 
 ## Documentation
 

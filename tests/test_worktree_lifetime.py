@@ -3,7 +3,10 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from polyctl import cli, lib as A
 
@@ -177,6 +180,119 @@ def test_prune_without_a_mailbox_folder_still_archives_polyctl_and_removes_the_w
     assert len(kept) == 1 and open(kept[0], encoding="utf-8").read() == '{"kept": true}\n'
     assert _archive_hits(root, "worktree-merged-*/agent-mail") == []
     assert "merged" not in _git(root, "branch", "--format=%(refname:short)").split()
+
+
+def _configure(project, **settings):
+    path = os.path.join(project["root"], ".polyctl", "config.json")
+    with open(path, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    cfg.update(settings)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh)
+    project.update(settings)
+
+
+def _put(tree, rel, body):
+    path = tree / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body)
+
+
+def _link(path, target):
+    try:
+        path.symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"this host makes no symbolic link: {exc}")
+
+
+def _archived(root):
+    """{path in the archive of the worktree `merged`: its bytes}."""
+    [archive] = _archive_hits(root, "worktree-merged-*")
+    return {os.path.relpath(os.path.join(folder, name), archive).replace(os.sep, "/"):
+            Path(folder, name).read_bytes() for folder, _, names in os.walk(archive) for name in names}
+
+
+def test_prune_archives_a_mailbox_that_is_a_link_inside_the_worktree_as_files(project, tmp_path, capsys):
+    """FAB-5768: the folder behind the link goes with the worktree, so its messages are copied, never the link alone."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _put(merged, "mail-real/note.md", b"only behind the link\n")
+    _link(merged / "agent-mail", "mail-real")
+
+    # The folder is no mailbox, so uncommitted files in it are changes that keep the worktree.
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert "1 uncommitted product change(s)" in capsys.readouterr().out
+    assert merged.exists() and _archive_hits(root, "worktree-*") == []
+
+    # Once git ignores it nothing holds the worktree back.
+    with open(os.path.join(root, ".git", "info", "exclude"), "a", encoding="utf-8") as fh:
+        fh.write("\nmail-real/\n")
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert "done: archive agent-mail/ to " in capsys.readouterr().out
+    assert not merged.exists()
+    assert _archived(root) == {"agent-mail/note.md": b"only behind the link\n"}
+    [kept] = _archive_hits(root, "worktree-merged-*/agent-mail")
+    assert not os.path.islink(kept)
+
+
+def test_prune_archives_the_configured_review_folder(project, tmp_path, capsys):
+    """FAB-5768: the dirty check passes over the configured folder, which prune then deleted with no copy."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _configure(project, reviews="review-notes")
+    _put(merged, "review-notes/R-1.md", b"VERDICT: APPROVED\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=False)) == 0
+    assert "would: archive review-notes/ to " in capsys.readouterr().out
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists()
+    assert _archived(root) == {"review-notes/R-1.md": b"VERDICT: APPROVED\n"}
+
+
+@pytest.mark.parametrize("reviews,mailbox", [
+    (".polyctl/reviews-kept", ".polyctl/mail"), ("notes/reviews", "notes"), ("notes", "notes/mail"), ("notes", "notes"),
+])
+def test_prune_copies_a_folder_inside_another_once(project, tmp_path, capsys, reviews, mailbox):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _configure(project, reviews=reviews, mailbox=mailbox)
+    wrote = {f"{reviews}/R-1.md": b"a review\n", f"{mailbox}/note.md": b"a message\n"}
+    for rel, body in wrote.items():
+        _put(merged, rel, body)
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert capsys.readouterr().out.count("done: archive ") == 1
+    assert not merged.exists() and _archived(root) == wrote
+
+
+def test_prune_stops_before_a_folder_whose_archived_parent_holds_only_a_link_to_it(project, tmp_path, capsys):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _configure(project, mailbox=".polyctl/mail")
+    _put(merged, "agent-mail/note.md", b"only behind the link\n")
+    (merged / ".polyctl").mkdir()
+    _link(merged / ".polyctl" / "mail", os.path.join("..", "agent-mail"))
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 1
+
+    assert "stopped" in capsys.readouterr().out
+    assert (merged / "agent-mail" / "note.md").read_bytes() == b"only behind the link\n"
+
+
+def test_prune_says_which_review_folder_name_it_does_not_copy(project, tmp_path, capsys):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _configure(project, reviews="../reviews")
+    _put(tmp_path, "reviews/R-1.md", b"outside the worktree\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert "archive nothing for reviews ../reviews: the reviews name leaves the worktree" in capsys.readouterr().out
+    assert not merged.exists() and _archive_hits(root, "worktree-*") == []
+    assert (tmp_path / "reviews" / "R-1.md").read_bytes() == b"outside the worktree\n"
 
 
 def test_the_doctor_names_worktrees_that_may_go_with_their_size(project, tmp_path):

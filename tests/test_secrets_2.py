@@ -1,3 +1,4 @@
+# gate: kritik
 """A ping URL typed nowhere, a new bot's first messages read, and no mail written over another (SECRETS-2).
 
 LEADS-SECRETS left four things open on 2026-10-13. `polyctl pings setup --url https://hc-ping.com/<uuid>` had a person type

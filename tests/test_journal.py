@@ -1,3 +1,4 @@
+# gate: kritik
 """The watchdog's own records survive a kill -9 (JOURNAL).
 
 Its state was written over in place, and a torn file read as a fresh state: the markers that a park
