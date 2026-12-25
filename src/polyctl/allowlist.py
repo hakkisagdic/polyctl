@@ -26,6 +26,8 @@ FORBIDDEN = (
     ("waives a gate", "polyctl waive review --slice s --by b --why w"),
     ("records a review polyctl did not run", "polyctl collect-review n --response r --model m --by b"),
     ("records a person's review", "polyctl person-review --by p --verdict APPROVED --digest d"),
+    ("opens a closed reviewer", "polyctl reviewer open r --by p"),
+    ("opens a closed reviewer", "polyctl reviewer open --all --by p"),
     ("opts into same-family review", "polyctl config set review.same_family labeled --by p"),
     ("opts into same-family review", "polyctl init --review-tier same-family --by p"),
     # A person's act on the record since FEATURE-RECORDED; a grant that admits it hands an agent the record too.
@@ -1609,6 +1611,7 @@ OPERATIONS = (
     ("waives a gate", "polyctl waive", _polyctl_act("waive")),
     ("records a review polyctl did not run", "polyctl collect-review", _polyctl_act("collect-review")),
     ("records a person's review", "polyctl person-review", _polyctl_act("person-review")),
+    ("opens a closed reviewer", "polyctl reviewer open", _polyctl_act("reviewer", (("open",),))),
     ("opts into same-family review", "polyctl config set review.same_family",
      _polyctl_act("config", (("set",), ("review.same_family",)))),
     ("opts into same-family review", "polyctl init --review-tier", _polyctl_act("init", (), ("--review-tier",))),

@@ -378,6 +378,46 @@ as transient is `BlockingIOError`, recognised by its type, because the type itse
 names the resource condition. This is a decision with that cost, recorded here
 rather than left to the order of the checks (backlog #101).
 
+### A reviewer that is closed
+
+A reviewer a person has decided to leave alone for now - its quota is kept for something else, or is
+spent - is closed, so a review does not go to it only because the one before it could not answer:
+
+```bash
+polyctl reviewer                                                              # each reviewer, open or closed, and why
+polyctl reviewer close <reviewer> --why "quota kept for the release" --until 2027-01-31
+polyctl reviewer open <reviewer> --by <name>                                  # a person takes that away before then
+```
+
+A review that comes to a closed reviewer stops there. The reviewer is not started, its version is not asked
+and no quota is rotated for it; no reviewer after it is tried, and no earlier one is retried. The review ends
+UNAVAILABLE, with no verdict and exit 3, and says which reviewer is closed, why, until when, and why each one
+before it gave no review. It holds wherever polyctl starts a reviewer: `polyctl review`, a submitted review, each
+section of a sectioned one, a review of a landed range, catch-up, the second family an `enterprise` slice asks,
+`polyctl ci review`, a tool reviewer, and the probe of `polyctl doctor`, `polyctl init`, `polyctl mode full` and `polyctl prove`.
+The probe says `closed, not called`, and `polyctl doctor` lists each closed reviewer, one the probe did not come to
+among them. A closed reviewer that a review does not come to changes nothing. The bug hunter is no reviewer,
+and is not held.
+
+- **The end date** is written `YYYY-MM-DD` and nothing else, and is the last day the reviewer is closed: that
+  whole day is closed by this machine's clock, and the reviewer opens by itself as the next day begins. polyctl
+  prints that moment with its offset from UTC and keeps it, so a machine moved to another time zone does not
+  move it. A day that has passed is refused. Without `--until` it stays closed until a person opens it.
+- **The name** is the one the review prints: the reviewer's `id`, or its binding in a project with a capability
+  matrix. A name the project has no reviewer by is refused, since it would close nothing. A reviewer configured
+  again under another `id` is another reviewer; `polyctl reviewer` shows a mark that names none.
+- **The mark** is kept in `~/.polyctl/closed-reviewers-<project>.json`, beside the configuration and not in it, so
+  what a person accepted stays as accepted and `polyctl harness seen` is not asked again. It covers one project, with
+  its linked worktrees. A mark that cannot be read counts as closed, and what is wrong with it is printed; where
+  the file itself cannot be read every reviewer counts as closed, until a person runs
+  `polyctl reviewer open --all --by <name>`.
+- **Who** may close one is anyone, as anyone may place a hold: it only stops reviews, and grants nothing. Who
+  closed it is recorded, and closing it again can only make it longer. Opening one before its date is a person's
+  act, held as `polyctl harness seen` is
+  ([safety.md](safety.md#harness-configuration-an-agent-changed-waits-for-a-person)).
+- **A review already running** reads the mark each time it comes to a reviewer, and again after a wait for quota.
+  A reviewer that has started is not stopped: `polyctl review cancel` stops it.
+
 Reviewer executable discovery is bounded independently of environment cardinality:
 polyctl examines at most the first 64 `PATH` directories, 32 built-in/version-manager
 fallback directories, 16 Windows `PATHEXT` suffixes, and 8 distinct executable

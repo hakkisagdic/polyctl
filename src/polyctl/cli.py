@@ -45,6 +45,7 @@ A._part("cli_next", globals())
 
 
 A._part("cli_review", globals())
+A._part("cli_closed", globals())
 
 
 A._part("cli_project", globals())
@@ -553,6 +554,18 @@ def build_parser(root=None, prog=None):
     rw.set_defaults(fn=cmd_review)
     rs = sub.add_parser("reviews", help="submitted reviews: state, slice, elapsed and verdict")
     rs.set_defaults(fn=cmd_reviews)
+    rr = sub.add_parser("reviewer", help="which reviewers are closed to this project's reviews; close one, or open it again")
+    rr.add_argument("action", nargs="?", choices=["status", "close", "open"], default="status",
+                    help="close: a review that comes to this reviewer stops there, and neither it nor one after it is "
+                         "called; open: a person takes that away")
+    rr.add_argument("name", nargs="?", help="close, open: the reviewer, by the name `polyctl reviewer` shows")
+    rr.add_argument("--why", help="close: the reason, printed by each review it stops")
+    rr.add_argument("--until", metavar="YYYY-MM-DD",
+                    help="close: the last day it is closed, that day included, by this machine's clock; it opens by itself "
+                         "as the next day begins (default: until a person opens it)")
+    rr.add_argument("--by", help="open: the person who opens it, never an agent or a role; close: who closes it")
+    rr.add_argument("--all", action="store_true", help="open: every closed reviewer, marks that cannot be read among them")
+    rr.set_defaults(fn=cmd_reviewer)
     cr = sub.add_parser("collect-review",
                         help="a person records a stand-in session's answer to polyctl's review request")
     cr.add_argument("nonce")

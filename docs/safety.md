@@ -685,7 +685,7 @@ again is unseen again. The record is kept outside the tree an agent writes, in
 It is a person's command: `--by` names a person, never an agent or a role, and no grant polyctl checks admits
 it (`allowlist.FORBIDDEN`).
 
-Before any command that records a person's act (`--by` on `polyctl harness seen`, `polyctl waive`,
+Before any command that records a person's act (`--by` on `polyctl harness seen`, `polyctl waive`, `polyctl reviewer open`,
 `polyctl person-review`, `polyctl commit-ok`, `polyctl mode lite`, `polyctl config`, `polyctl features`,
 `polyctl init --review-tier same-family`, `polyctl collect-review`, `polyctl catchup` and `polyctl restore`),
 polyctl checks the environment against one tripwire list (`AGENT_HARNESS_ENV`): `TRAYCER_AGENT_ID`, `TRAYCER_EPIC_ID`,

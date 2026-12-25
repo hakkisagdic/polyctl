@@ -292,12 +292,13 @@ def time_arg(unit=None):
 
 # ── config ────────────────────────────────────────────────────────────────────
 
-def linked_worktree_main(path):
+def linked_worktree_main(path, throwaway=False):
     """The main checkout's root when `path` is in a linked git worktree of a governed project, else None (ADMIN-FINDINGS-1).
 
     Reads only the `.git` pointer file and the worktree administration's `commondir` (no git child
     process), so startup stays free of subprocesses. A temporary throwaway worktree made by
-    `polyctl prove` (`polyctl-prove-*`) keeps its own isolated `.polyctl/` during the proof.
+    `polyctl prove` (`polyctl-prove-*`) keeps its own isolated `.polyctl/` during the proof; `throwaway` follows it too,
+    for what holds in the project being proven (REVIEWER-CLOSED).
     """
     if not path:
         return None
@@ -318,7 +319,7 @@ def linked_worktree_main(path):
         cur = parent
     if not wt_top:
         return None
-    if os.path.basename(os.path.dirname(wt_top)).startswith("polyctl-prove-"):
+    if not throwaway and os.path.basename(os.path.dirname(wt_top)).startswith("polyctl-prove-"):
         return None
     try:
         with open(os.path.join(wt_top, ".git"), encoding=UTF8, errors="replace") as fh:

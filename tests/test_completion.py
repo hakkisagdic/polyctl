@@ -91,7 +91,7 @@ def test_bash_reads_the_script_and_completes_a_command_and_a_choice(tmp_path):
 
     assert done.returncode == 0, done.stderr
     commands, shells = done.stdout.split("--\n")
-    assert commands.split() == ["review", "reviews"]
+    assert commands.split() == ["review", "reviews", "reviewer"]
     assert shells.split() == list(SHELLS)
 
 

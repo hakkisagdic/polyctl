@@ -128,7 +128,10 @@ Among eligible reviewers, existing runtime behavior is preserved. Missing tools,
 timeouts, silence, quota and authentication failures advance to the next eligible
 fallback. A substantive response with malformed review output becomes `INVALID`;
 it does not shop the candidate to another reviewer. If every eligible route is
-runtime-unavailable, `polyctl review` exits 3 and records no review round.
+runtime-unavailable, `polyctl review` exits 3 and records no review round. A binding closed with
+`polyctl reviewer close <binding>` ends the review where the chain comes to it, with the same exit and no
+later fallback tried ([roles.md](roles.md#a-reviewer-that-is-closed)); its attempt is recorded as
+`reviewer closed`, without the reason a person wrote.
 
 ## Migration boundary
 

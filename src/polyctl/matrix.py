@@ -511,7 +511,7 @@ def safe_unavailable_reason(kind):
     """Collapse invocation kinds to the closed, non-diagnostic evidence vocabulary.
 
     Retry and fallback decisions consume the full ``kind`` before this boundary.
-    Evidence intentionally preserves only three actionable, content-free reasons;
+    Evidence intentionally preserves only four actionable, content-free reasons;
     every other closed or unknown kind becomes ``runtime unavailable`` rather than
     persisting process diagnostics or growing an open-ended authority schema.
     """
@@ -519,6 +519,7 @@ def safe_unavailable_reason(kind):
         "missing-binary": "tool not installed",
         "timeout": "timeout",
         "silence": "no output",
+        "closed": "reviewer closed",
     }.get(str(kind or ""), "runtime unavailable")
 
 

@@ -433,6 +433,10 @@ PROJECT_FILES = {
     # Held while the baseline or the accepted commands are read and written, so two writers never cross
     # (LEADS-ADAPTERS).
     "harness-lock": "harness-{key}.lock",
+    # The reviewers closed to this project's reviews, beside the configuration a person accepted and not in it
+    # (REVIEWER-CLOSED).
+    "closed-reviewers": "closed-reviewers-{key}.json",
+    "closed-reviewers-lock": "closed-reviewers-{key}.lock",
 }
 
 

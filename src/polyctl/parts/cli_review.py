@@ -2493,6 +2493,8 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
 
     def invoke(position, again=False):
         cand = chain[position]
+        if _stops_at_closed(root, chain, position, strict, failures, labels):
+            return None
         # The one machine-wide lock a review can wait on: a spent window is rotated under it (#32). The run
         # says it waits there only once the window is read spent, as it is about to wait. A route no person has
         # accepted rotates nothing: it is refused before anything is spent on it (ROUTE-ARGV).
@@ -2518,6 +2520,9 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
                 not_reached(position)
             print(f"{C['dim']}review chain budget of {budget:.0f}s spent while a route waited for quota headroom; "
                   f"it was not started.{C['reset']}")
+            return None
+        # That wait can take minutes, and the reviewer may have been closed meanwhile (REVIEWER-CLOSED).
+        if _stops_at_closed(root, chain, position, strict, failures, labels):
             return None
         route_timeout = min(float(timeout), room())
         tool_route = not strict and _tool_route(cand)
@@ -2558,6 +2563,9 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
         result = invoke(position)
         if result is not None:
             return result
+        if failures[position].get("kind") == "closed":
+            transient = []          # the walk ends at a closed reviewer: none after it, and no second pass
+            break
         if failures[position].get("retryable") is True:
             transient.append(position)
 
@@ -2580,6 +2588,8 @@ def _invoke_reviewer_chain(root, chain, prompt, timeout, strict, primary=None,
                 result = invoke(position, again=True)
                 if result is not None:
                     return result
+                if failures[position].get("kind") == "closed":
+                    break
 
     return {
         "used": None, "used_position": None, "attempt": None,
@@ -2603,6 +2613,8 @@ def _strict_attempt_snapshot(resolution, invocation):
             # completed evidence uses the one canonical success outcome.
             M.set_attempt(attempts, route, "reviewed")
             continue
+        if position not in invocation["failures"] and _closed_stop(invocation):
+            continue                                    # after the closed reviewer the walk stopped at
         failure = invocation["failures"].get(position) or {"kind": "unknown"}
         M.set_attempt(
             attempts, route, "unavailable",
@@ -2707,6 +2719,12 @@ def _reviewer_probe(cfg, timeout=REVIEW_PROBE_TIMEOUT):
             f"{invocation['labels'].get(position, 'reviewer')}: {attempt['reason']}"
         )
     position, attempt = first if first is not None else (None, {})
+    closed = _closed_stop(invocation)
+    if closed:
+        # Said first, and as what it is: the reviewer the probe stopped at was not called (REVIEWER-CLOSED).
+        position, attempt = closed[0], invocation["failures"][closed[0]]
+        said = f"{invocation['labels'][position]}: {closed[1]}"
+        details = [said] + [detail for detail in details if detail != said]
     return {
         "configured": True, "ok": False,
         "route": invocation["labels"].get(position) if position is not None else None,
@@ -2728,6 +2746,8 @@ def _reviewer_probe_text(probe):
     route = probe.get("route") or "reviewer"
     if not probe["ok"] and probe.get("kind") == "configuration-error":
         return f"failed — {route}: {probe['reason']}"
+    if not probe["ok"] and probe.get("kind") == "closed":
+        return f"closed, not called — {probe['reason']}"
     binary = probe.get("binary") or "unresolved binary"
     version = probe.get("version") or "version unknown"
     if probe["ok"]:
@@ -3985,6 +4005,8 @@ def cmd_review_run(cfg, rid):
         newest = getattr(asked, "recorded", None)
         verdict = (newest or {}).get("verdict")
         state.pop("phase", None)
+        if getattr(asked, "closed", None):
+            state["reason"] = asked.closed                  # which reviewer was closed, where a collect shows it
         state.update(state="finished" if verdict in REVIEWER_VERDICTS else "unavailable" if code == 3 else "failed",
                      exit=code, verdict=verdict, artefact=(newest or {}).get("artefact"),
                      tier=(newest or {}).get("tier"), finished_at=int(time.time()))
@@ -4252,7 +4274,9 @@ def _second_work_review(cfg, chain, first, prompt, diff_bytes, tree, treeless, s
         treeless=treeless, transport=S.get(cfg, "review.transport"))
     used = invocation["used"]
     if used is None:
-        return None, None, "second reviewer family unavailable; retry polyctl review when it can answer"
+        closed = _closed_stop(invocation)
+        return None, None, (f"the second reviewer family's {invocation['labels'][closed[0]]} is not called: {closed[1]}"
+                            if closed else "second reviewer family unavailable; retry polyctl review when it can answer")
     out = invocation["attempt"]["out"]
     values = {key: A.re.findall(rf"^{key}:[ \t]*([0-9]{{1,9}})[ \t]*\r?$", out, A.re.M)
               for key in ("BLOCKER", "HIGH", "MEDIUM", "LOW")}
@@ -4806,6 +4830,12 @@ def _cmd_review_bare(cfg, args):
         )
         A.record_notice(root, "review unavailable", why[:200], sent=False, key="review-unavailable")
         print(f"{C['yellow']}{C['b']}REVIEWER UNAVAILABLE{C['reset']}  {why}")
+        closed = _closed_stop(invocation)
+        if closed:
+            args.closed = f"stopped at a closed reviewer, {invocation['labels'][closed[0]]}: {closed[1]}"
+            print(f"{C['dim']}Not a verdict, not a round. The review stopped at a closed reviewer, which was not called; "
+                  f"none after it was tried.{C['reset']}")
+            return 3
         print(f"{C['dim']}Not a verdict, not a round. Permanent failures were "
               "reported immediately; only structurally transient routes were "
               f"retried once. Park the review and request human help.{C['reset']}")

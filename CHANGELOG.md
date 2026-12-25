@@ -21,6 +21,10 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 - The Codex adapter's default and review model are both `gpt-6.3-astra`: `polyctl init --profile` writes it for the Codex implementer and reviewer, and a configuration that names another model keeps it. Codex as both implementer and `--review-tier same-family` reviewer now needs `--reviewer-model` (or `--model`) to name another Codex model, since a model never reviews its own work (FAB-5241).
 
+### New commands
+
+- `polyctl reviewer close <reviewer> --why "…" [--until YYYY-MM-DD]` closes one reviewer to a project's reviews, `polyctl reviewer` shows which are closed, and a person opens one with `polyctl reviewer open <reviewer> --by <name>`. A review that comes to a closed reviewer stops there with exit 3 and no verdict, naming it, the reason, the date and why the ones before it gave no review; neither it nor one after it is called, where a review used to go on to the next reviewer by itself. The end date is closed whole on this machine's clock and the reviewer then opens by itself; a mark that cannot be read counts as closed. `polyctl doctor` and the reviewer probe show a closed reviewer and do not call it. The reviewer settings a person accepted are unchanged, no new `polyctl harness seen` is asked, and with none closed reviews run as before ([roles](docs/roles.md#a-reviewer-that-is-closed)) (FAB-4944).
+
 ### Fixes
 
 - The undo of `polyctl -g projects forget` brings the row back under its recorded key and registration time; before, a project whose key had a collision suffix came back under another key and its fields were lost or written to another project (FAB-4759).
