@@ -1,3 +1,4 @@
+# gate: kritik
 """Tests for SEC-009 (Google API Key), SEC-010 (npm), and SEC-011 (Hugging Face) rules (FAB-1002)."""
 from polyctl import security as SEC
 

@@ -1,3 +1,4 @@
+# gate: kritik
 """Tests for polyctl.security.scan_diff header state, line numbering, and path parsing (FAB-1000)."""
 from polyctl import security as SEC
 

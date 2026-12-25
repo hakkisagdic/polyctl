@@ -170,6 +170,12 @@ even when the CLI does not. Adding one is a JSON file; see
 The suite runs on Linux, macOS and Windows with Python 3.9 and 3.12, on hosted runners and
 locally before every push ([commands](docs/commands.md#tests)).
 
+`POLYCTL_PREPUSH_SCOPE` sets how much of it the pre-push hook of this repository runs. `full`, the default, is the
+tests the pushed commits touch and then the whole suite. `affected` is the tests those commits can reach and the
+critical ones, with no whole suite after them; where a selection cannot stand in for the suite, the hook says why and
+runs it all. `POLYCTL_PREPUSH_ANDON` may name a JSON file whose `state` is `red` while main is broken: `affected`
+then runs the whole suite too. [CONTRIBUTING.md](CONTRIBUTING.md#pre-push) has the rules.
+
 ## Documentation
 
 **[getting started](docs/getting-started.md)** · **[commands](docs/commands.md)** ·

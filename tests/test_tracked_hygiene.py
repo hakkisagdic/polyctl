@@ -1,3 +1,4 @@
+# gate: kritik
 """No tracked file holds a credential, or a home directory of the machine it was written on (TRUST-HYGIENE).
 
 polyctl is public, and it is written beside agents that print tokens, read key files and quote terminals

@@ -113,7 +113,8 @@ lanes: a macOS or Windows run is started by hand from a branch that adds it
 repository is public, so the hosted runners cost nothing, and the pre-push hook still
 runs the suite locally before a push: first the tests the pushed commits touch, then the
 whole suite, in four processes where pytest-xdist (the `dev` extra) is installed -
-`POLYCTL_PREPUSH_WORKERS` sets how many, and 0 keeps one. A release tag runs the suite again
+`POLYCTL_PREPUSH_WORKERS` sets how many, and 0 keeps one. `POLYCTL_PREPUSH_SCOPE=affected` runs a
+selection in place of the whole suite ([CONTRIBUTING.md](../CONTRIBUTING.md#pre-push)). A release tag runs the suite again
 before it publishes. Hosted runs cover OS
 API behavior and deterministic process crashes with real child processes and
 temporary paths. They are not physical power-loss, storage-controller or filesystem

@@ -1,3 +1,4 @@
+# gate: kritik
 import hashlib
 import json
 import os

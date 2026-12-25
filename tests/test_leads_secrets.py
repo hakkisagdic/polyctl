@@ -1,3 +1,4 @@
+# gate: kritik
 """Where polyctl had a person type, print or keep a secret, it no longer does (LEADS-SECRETS).
 
 polyctl's bug hunter and another slice's agent named six leads on 2026-10-12, all real. `polyctl telegram setup` had a person

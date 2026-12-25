@@ -34,6 +34,7 @@ leaves. The hook chooses the interpreter (a project virtualenv when that interpr
 is executable, otherwise `python3`, otherwise `python`) and runs it as `-m pytest -q -x`:
 first the test files the pushed commits touch (`.githooks/changed_tests.py`), then the
 whole suite. It sets `PYTHONDONTWRITEBYTECODE=1` on that process. It passes no `-rs`.
+A push that only deletes refs runs no tests.
 
 Where `import xdist` succeeds (the `dev` extra installs pytest-xdist), the hook adds
 worker arguments. The count is `POLYCTL_PREPUSH_WORKERS`. The hook's lines are:
@@ -51,6 +52,36 @@ Unset, `POLYCTL_PREPUSH_WORKERS` is 4, so the arguments are `-n 4 --dist loadfil
 `4` and stays with `--dist loadfile`. Without a successful `import xdist` the hook
 stays on one process. Each process takes a home and a `PATH` of its own from
 `tests/conftest.py`.
+
+`POLYCTL_PREPUSH_SCOPE` is `full` unless set, and `full` is what is described above. With
+`affected` the hook runs a selection and not the whole suite after it:
+
+- the test files the pushed commits touch, as above;
+- the test files that import a changed module, directly or through other modules, an import
+  inside a function and a part that `lib.py` or `cli.py` loads included;
+- for any change to a module under `src/polyctl`, every test file that starts polyctl as a
+  process or reads its source;
+- for a changed document, the documentation tests and the test files that name it;
+- every critical test file: one with a line `# gate: kritik` in its first 4000 characters. The
+  line is for a test of secrets and the scans for them, of state that must not be lost, of what
+  the command line promises, or of the command starting at all.
+
+It runs the whole suite instead, and prints each reason, when:
+
+- a `conftest.py`, `tests/__init__.py`, `pyproject.toml`, `uv.lock`, `scripts/gate.sh` or
+  anything under `.githooks/` changed;
+- a changed file maps to no test: a module nothing in `tests/` reaches, a module deleted or
+  renamed, a file under `src/polyctl` that is not Python, or any file that is neither the
+  package, a test nor a document;
+- more than 40% of the test files are selected (`AFFECTED_CAP` in `.githooks/changed_tests.py`);
+- `POLYCTL_PREPUSH_ANDON` names a file that exists and does not say polyctl is green. The file is
+  JSON: an object with a `state` of `green` or `red`, or one that holds such an object under
+  `polyctl`. Unset, nothing is read;
+- git cannot compare what is pushed, the selection fails, or it is empty.
+
+Most modules of the package import each other, so a change to one of them usually passes the
+40%. What `affected` shortens is a push of tests, of documents, or of a module that stands apart.
+Any other value of `POLYCTL_PREPUSH_SCOPE` is named and runs as `full`.
 
 ## Lint and type checking
 

@@ -1,3 +1,4 @@
+# gate: kritik
 """Ordinary input ends in a message, and what polyctl prints suits where it goes (CLI-ROBUST).
 
 A product review ran polyctl in a sandbox. `polyctl cost --since yesterday`, `polyctl stats --since 17/09/2026` and

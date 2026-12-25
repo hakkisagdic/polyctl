@@ -106,7 +106,8 @@ Barındırılan `tests` iş akışı, main'e her push'ta ve her pull request'te 
 Windows koşusu, onu ekleyen bir daldan elle başlatılır ([windows.md](windows.md)). Depo public olduğu için barındırılan
 koşucular ücretsizdir; pre-push hook'u da push'tan önce paketi yerelde koşturur: önce push edilen
 commit'lerin dokunduğu testleri, sonra bütün paketi, pytest-xdist (`dev` ekstrası) kuruluysa dört
-süreçte - `POLYCTL_PREPUSH_WORKERS` kaç süreç olacağını belirler, 0 tek süreçte tutar. Bir sürüm etiketi,
+süreçte - `POLYCTL_PREPUSH_WORKERS` kaç süreç olacağını belirler, 0 tek süreçte tutar. `POLYCTL_PREPUSH_SCOPE=affected`, bütün paketin yerine bir
+seçkiyi koşturur ([CONTRIBUTING.md](../CONTRIBUTING.md#pre-push)). Bir sürüm etiketi,
 yayımlamadan önce paketi yeniden koşturur. Barındırılan koşular, gerçek alt süreçler ve geçici yollarla
 işletim sistemi API davranışını ve belirleyici süreç çökmelerini kapsar. Fiziksel güç kaybının,
 depolama denetleyicisinin ya da dosya sisteminin - desteklenmeyen ve ağ dosya sistemleri dahil -

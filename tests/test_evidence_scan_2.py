@@ -1,3 +1,4 @@
+# gate: kritik
 """A secret assigned to the name it goes by in an environment is redacted (EVIDENCE-SCAN-2).
 
 The retrospective review of EVIDENCE-SCAN found the assigned-secret rule reading its name between `\b`
