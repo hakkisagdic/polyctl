@@ -483,14 +483,107 @@ def test_the_watchdog_job_is_installed_read_and_removed_by_argument_vector(proje
     assert out.rstrip().endswith("cycle 3\ncycle 4\ncycle 5\ncycle 6\ncycle 7")
 
     asked.clear()
-    watchdog("uninstall")
+    assert watchdog("uninstall") == 0
     assert loaded == set() and not (agents / f"{label}.plist").exists() and not (agents / f"{dlabel}.plist").exists()
-    assert [argv for argv, _ in asked] == [["launchctl", "bootout", f"gui/501/{label}"],
-                                          ["launchctl", "bootout", f"gui/501/{dlabel}"]]
+    assert [argv for argv, _ in asked if argv[1] != "list"] == [["launchctl", "bootout", f"gui/501/{label}"],
+                                                               ["launchctl", "bootout", f"gui/501/{dlabel}"]]
     asked.clear()
-    watchdog("uninstall")                                   # nothing loaded: bootout fails, unload is asked
-    assert [argv for argv, _ in asked][:2] == [["launchctl", "bootout", f"gui/501/{label}"],
-                                              ["launchctl", "unload", str(agents / f"{label}.plist")]]
+    capsys.readouterr()
+    assert watchdog("uninstall") == 0                       # nothing loaded and no plist: nothing is asked to go
+    assert {argv[1] for argv, _ in asked} == {"list"}
+    out = capsys.readouterr().out
+    assert f"{label} is not installed" in out and "removed" not in out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="launchd is macOS's; Windows schedules the watchdog with Task Scheduler")
+def test_an_uninstall_says_removed_only_of_a_job_launchd_let_go(project, tmp_path, monkeypatch, capsys):
+    """FAB-851: "removed" was printed, and 0 returned, whatever launchctl did."""
+    from polyctl import telegram
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(cli, "JOB_GONE_SECONDS", 0)
+    monkeypatch.setattr(telegram, "config", lambda: {"chats": ["1"]})
+    loaded, _ = _launchd(monkeypatch)
+    key = A.project_key(project["root"]).lower()
+    labels = {job: cli._launchd_label(job, key) for job in ("watchdog", "doctor", "telegram")}
+    watchdog = SimpleNamespace(action="install", idle_minutes=6, interval=120)
+    assert cli.cmd_watchdog(project, watchdog) in (None, 0)
+    assert cli.cmd_telegram(project, SimpleNamespace(action="install", once=False)) == 0
+    answers = A._run_program
+    stuck = {labels["doctor"], labels["telegram"]}
+    monkeypatch.setattr(A, "_run_program", lambda argv, **kw: ("Boot-out failed: 1: Operation not permitted", 1)
+                        if argv[1] == "bootout" and argv[2].split("/", 2)[2] in stuck else answers(argv, **kw))
+    capsys.readouterr()
+
+    watchdog.action = "uninstall"
+    assert cli.cmd_watchdog(project, watchdog) == 1
+    out = capsys.readouterr().out
+    assert f"removed {labels['watchdog']}" in out and f"removed {labels['doctor']}" not in out
+    assert f"{labels['doctor']}: still loaded" in out
+    assert cli.cmd_telegram(project, SimpleNamespace(action="uninstall", once=False)) == 1
+    out = capsys.readouterr().out
+    assert "removed" not in out and f"{labels['telegram']}: still loaded" in out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="launchd is macOS's; Windows schedules the watchdog with Task Scheduler")
+def test_an_install_says_installed_only_of_a_job_launchd_loaded(project, tmp_path, monkeypatch, capsys):
+    """FAB-851: the doctor's job and the poller were "installed" whatever bootstrap answered, and so was a watchdog
+    whose old job was still listed."""
+    from polyctl import telegram
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(telegram, "config", lambda: {"chats": ["1"]})
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: None)
+    loaded, _ = _launchd(monkeypatch)
+    key = A.project_key(project["root"]).lower()
+    labels = {job: cli._launchd_label(job, key) for job in ("watchdog", "doctor", "telegram")}
+    answers, refused = A._run_program, {labels["doctor"], labels["telegram"]}
+    monkeypatch.setattr(A, "_run_program", lambda argv, **kw: ("Bootstrap failed: 5: Input/output error", 5)
+                        if argv[1] == "bootstrap" and os.path.basename(argv[3])[:-len(".plist")] in refused
+                        else answers(argv, **kw))
+    install = SimpleNamespace(action="install", idle_minutes=6, interval=120)
+
+    assert cli.cmd_watchdog(project, install) == 1
+    out = capsys.readouterr().out
+    assert f"installed {labels['watchdog']}" in out and f"installed {labels['doctor']}" not in out
+    assert "NOT LOADED" in out and f"{labels['doctor']}: Bootstrap failed: 5" in out
+    assert cli.cmd_telegram(project, SimpleNamespace(action="install", once=False)) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("NOT LOADED")
+
+    refused.add(labels["watchdog"])
+    monkeypatch.setattr(cli, "_launchd_loaded", lambda label: True)            # the old one, which would not go
+    monkeypatch.setattr(cli, "_launchd_listed", lambda label: f"-\t0\t{label}")
+    assert cli.cmd_watchdog(project, install) == 1
+    assert capsys.readouterr().out.startswith("NOT LOADED")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="launchd is macOS's; Windows schedules the watchdog with Task Scheduler")
+def test_a_path_holding_markup_reaches_launchd_as_it_is(project, tmp_path, monkeypatch):
+    """FAB-851: the root, the program and the log went into the plist unescaped, and `&` or `<` broke the file."""
+    import plistlib
+    from polyctl import telegram
+    home = tmp_path / "R&D <home>"
+    monkeypatch.setattr(A, "HOME", str(home))
+    monkeypatch.setattr(telegram, "config", lambda: {"chats": ["1"]})
+    loaded, _ = _launchd(monkeypatch)
+    root = str(tmp_path / "a & b <c>")
+    os.makedirs(os.path.join(root, ".polyctl"))
+    program = str(tmp_path / "bin & <x>" / "polyctl")
+    monkeypatch.setattr(cli, "_scheduled_argv", lambda name, *rest: [program, "-m", name])
+    cfg = dict(project, root=root)
+
+    assert cli.cmd_watchdog(cfg, SimpleNamespace(action="install", idle_minutes=6, interval=120)) in (None, 0)
+    assert cli.cmd_telegram(cfg, SimpleNamespace(action="install", once=False)) == 0
+
+    jobs = {}
+    for name in os.listdir(home / "Library" / "LaunchAgents"):
+        with open(home / "Library" / "LaunchAgents" / name, "rb") as fh:
+            document = plistlib.load(fh)
+        assert document["Label"] + ".plist" == name
+        assert document["StandardOutPath"].startswith(str(home / ".polyctl")) and document["StandardErrorPath"]
+        jobs[document["Label"].split(".")[2]] = document["ProgramArguments"]
+    assert jobs["watchdog"][0] == jobs["doctor"][0] == jobs["telegram"][0] == program
+    assert jobs["watchdog"][3:5] == ["--root", root]
+    assert jobs["doctor"][3:5] == jobs["telegram"][3:5] == ["-C", root]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the telegram poller is a launchd job; Windows refuses it")
@@ -506,7 +599,7 @@ def test_the_telegram_poller_is_read_and_removed_by_argument_vector(project, mon
     assert cli.cmd_telegram(project, SimpleNamespace(action="status", once=False)) == 0
     assert "running" in capsys.readouterr().out
     assert cli.cmd_telegram(project, SimpleNamespace(action="uninstall", once=False)) == 0
-    assert loaded == set() and asked[-1] == (["launchctl", "bootout", f"gui/501/{label}"], subprocess.DEVNULL)
+    assert loaded == set() and (["launchctl", "bootout", f"gui/501/{label}"], subprocess.DEVNULL) in asked
 
 
 def test_a_logs_last_lines_are_read_as_tail_printed_them(tmp_path):

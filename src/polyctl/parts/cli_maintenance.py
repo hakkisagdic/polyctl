@@ -1541,64 +1541,46 @@ def _cmd_watchdog(cfg, args):
         return
 
     if args.action == "uninstall":
-        if _launchctl("bootout", _launchd_domain(label))[1] != 0:
-            _launchctl("unload", plist_path)
-        if os.path.exists(plist_path):
-            os.remove(plist_path)
-        print(f"removed {label}")
-        dlabel = _launchd_label("doctor", key)
-        dplist = _launchd_plist(dlabel)
-        _launchctl("bootout", _launchd_domain(dlabel))
-        if os.path.exists(dplist):
-            os.remove(dplist)
-            print(f"removed {dlabel}")
+        # Each checked gone, as on Windows and Linux: "removed" was printed whatever launchctl did (FAB-851).
+        left = 0
+        for name in (label, _launchd_label("doctor", key)):
+            there = os.path.lexists(_launchd_plist(name)) or _launchd_loaded(name) is not False
+            problem = _unschedule(name) if there else None
+            left += bool(problem)
+            print(f"{C['red']}left{C['reset']} {name}: {problem}" if problem else
+                  f"removed {name}" if there else f"{name} is not installed: nothing to remove")
         _forget_heartbeat(root)
-        return
+        return 1 if left else 0
 
     programs = _watchdog_programs()
     if programs is None:
         return 1
     wargv, dargv = programs
-    os.makedirs(os.path.dirname(plist_path), exist_ok=True)
     os.makedirs(os.path.join(A.HOME, ".polyctl"), exist_ok=True)
-    open(plist_path, "w", encoding=UTF8).write(PLIST.format(
-        path=_launchd_path(), label=label, python_arg="".join(f"<string>{a}</string>" for a in wargv[:-1]),
-        script=wargv[-1], root=root,
-        idle=args.idle_minutes, interval=args.interval, log=log))
-    _launchctl("bootout", _launchd_domain(label))
-    # bootout is asynchronous: a bootstrap issued before the old job is fully
-    # gone fails with "5: Input/output error" and leaves nothing loaded — a
-    # reinstall that silently uninstalled. Wait for the label to clear, retry.
-    out = ""
-    for attempt in range(5):
-        if _launchd_listed(label):
-            time.sleep(1)
-        out, status = _launchctl("bootstrap", _launchd_domain(), plist_path, merge=True)
-        out = out or ("launchctl could not be run" if status is None else "loaded")
-        if "error" not in out.lower() or _launchd_listed(label):
-            break
-        time.sleep(1 + attempt)
-    if not _launchd_listed(label):
-        print(f"{C['red']}NOT LOADED{C['reset']} {label}: {out.strip()[:120]} — run: launchctl bootstrap gui/$(id -u) {plist_path}")
+    problem = _launchd_schedule(label, PLIST.format(
+        path=_launchd_path(), label=_plist_text(label), python_arg=_plist_words(wargv[:-1]),
+        script=_plist_text(wargv[-1]), root=_plist_text(root),
+        idle=args.idle_minutes, interval=args.interval, log=_plist_text(log)))
+    if problem:
+        _launchd_not_loaded(label, problem)
         return 1
     print(f"installed {label}")
     # The second, independent check. A watchdog cannot report its own death;
     # this job runs `polyctl doctor --check --notify` every fifteen minutes from its own
     # launchd entry and raises the alarm the watchdog would have.
     dlabel = _launchd_label("doctor", key)
-    dplist = _launchd_plist(dlabel)
-    dargs = dargv + ["-C", root, "doctor", "--check", "--notify"]
-    open(dplist, "w", encoding=UTF8).write(PLIST_CMD.format(
-        path=_launchd_path(), label=dlabel, args="".join(f"<string>{a}</string>" for a in dargs),
-        interval=900, log=_job_log("doctor-log", key)))
-    _launchctl("bootout", _launchd_domain(dlabel))
-    _launchctl("bootstrap", _launchd_domain(), dplist, merge=True)
+    problem = _launchd_schedule(dlabel, PLIST_CMD.format(
+        path=_launchd_path(), label=_plist_text(dlabel),
+        args=_plist_words(dargv + ["-C", root, "doctor", "--check", "--notify"]),
+        interval=900, log=_plist_text(_job_log("doctor-log", key))))
+    if problem:
+        _launchd_not_loaded(dlabel, problem)
+        print("  the watchdog runs, and nothing would tell of its death until this job is loaded")
+        return 1
     print(f"installed {dlabel}  (polyctl doctor --check --notify every 15m — the second, independent check)")
     print(f"  checks every {args.interval}s · nudges after {args.idle_minutes}m idle")
     print(f"  log: {log}")
     print(f"  remove with: polyctl -C {root} watchdog uninstall")
-    if "error" in out.lower():
-        print(f"  launchctl: {out}")
 
 
 def _cmd_global_projects(args):
