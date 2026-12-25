@@ -612,6 +612,8 @@ def test_a_run_back_in_the_session_it_began_in_is_read_from_that_one(world):
     rows = [dict(json.loads(line), at=int(now) + 5 * n) for n, line in enumerate(
         record.read_text(encoding="utf-8").splitlines(), 1)]
     record.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    # Still in the second one: the first is asked when it began, not the one held now.
+    assert W.slice_budget(world.root, _cfg(world, slice_budget_spend=5.0), now=now + 30) is False
     _hold(world, "s-first", *first)
     # The session after the first was asked when it began, and the slice was parked for it (FAB-851).
     assert W.slice_budget(world.root, _cfg(world, slice_budget_spend=5.0), now=now + 40) is False
