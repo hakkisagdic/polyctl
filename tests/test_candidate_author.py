@@ -729,14 +729,26 @@ def test_no_agents_statement_lets_the_implementers_family_catch_up_its_own_range
     root = project["root"]
     cfg, qwen = _landed_under_a_waiver(project, tmp_path, monkeypatch, capsys, "openai", role=role)
 
-    code, out = _catchup(cfg), _plain(capsys)
+    assert _catchup(cfg) != 0
 
-    assert not qwen.exists() and len(A.open_waivers(root)) == 1
-    if role:
-        assert code != 0 and "by a family other than openai, qwen" in out
-        assert "it declares the author's model family (qwen)" in out
-    else:                                       # nobody polyctl started: the range waits, as it does with nothing stated
-        assert "the family of the model that wrote it is not established" in out
+    out = _plain(capsys)
+    assert not qwen.exists() and "by a family other than openai, qwen" in out
+    assert "it declares the author's model family (qwen)" in out and len(A.open_waivers(root)) == 1
+
+
+def test_only_in_a_matrix_does_a_grant_of_a_session_nobody_knows_wait_for_a_person(project):
+    """The implementer role stands in for the family such a grant did not record, but a matrix takes one from its
+    bindings alone."""
+    role = {"adapter": "qwen", "family": "qwen", "declared": "qwen", "model": "m"}
+    recorded = {"role": None, "family": None, "held": [role],
+                "claimed": {"authors": [{"family": "openai"}], "stated_by": [{"implementer": role}]}}
+    item = {"author": recorded, "grant": "C-1"}
+    assert cli._range_families(cli._catchup_author(item, None)) == ["openai", "qwen"]
+    assert cli._range_families(cli._catchup_author(item, None, strict=True)) == []
+    named = {"family": "deepseek", "by": "A. Person", "user": "ada", "interactive": True}
+    assert cli._range_families(cli._catchup_author(item, named, strict=True)) == ["deepseek", "openai"]
+    landed = {"author": dict(recorded, family="qwen"), "grant": "C-1"}
+    assert cli._range_families(cli._catchup_author(landed, None, strict=True)) == ["openai", "qwen"]
 
 
 def test_no_reviewer_starts_on_a_range_whose_author_is_not_established(project, tmp_path, monkeypatch, capsys):

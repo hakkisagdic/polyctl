@@ -2018,8 +2018,9 @@ def _catchup_reviewer(cfg, actor):
     return dict(cfg, reviewer=dict(block, actor=actor)), None
 
 
-def _catchup_author(item, statement):
-    """What a waived range's review is told about who wrote it: its grant's record, and a person's statement."""
+def _catchup_author(item, statement, strict=False):
+    """What a waived range's review is told about who wrote it: its grant's record, a person's statement, and whether a
+    capability matrix decides who reviews it."""
     recorded = item.get("author") if isinstance(item.get("author"), dict) else {}
     author = {key: recorded.get(key) for key in ("role", "actor", "adapter")}
     stated = {key: statement[key] for key in ("family", "by", "user", "interactive")} \
@@ -2028,6 +2029,7 @@ def _catchup_author(item, statement):
                   grant=item.get("grant"), stated=stated)
     # What was stated of the candidate when it landed, beside what its grant recorded and never in its place (FAB-4945).
     author.update({key: recorded[key] for key in ("claimed", "held") if recorded.get(key)})
+    author.update({"strict": True} if strict else {})
     return author
 
 
@@ -2335,7 +2337,7 @@ def cmd_catchup(cfg, args):
                 print(f"  {label}: {rng}, {size}: closed on a person's review ({who}): {person['verdict']}")
                 did += 1
             continue
-        author = _catchup_author(item, statement)
+        author = _catchup_author(item, statement, strict=M.is_strict(cfg))
         families = _range_families(author)
         if not families:
             # A review by the family that wrote the range would not be independent (#65).

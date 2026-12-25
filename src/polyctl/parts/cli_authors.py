@@ -152,8 +152,10 @@ def _range_families(author):
     They are the family the range's grant recorded, those stated for its candidate, those of whoever held the
     implementer role when each statement was made and when it was granted, and the one a person names for the run. A
     statement adds families and takes none away. Any agent can make one, so where no person did, it establishes nothing
-    that was not without it: a role whose family nobody can name, or a grant that recorded none - one given in a session
-    polyctl did not start, whatever the implementer role says - waits for a person.
+    that was not without it where a role goes by no family anybody can name, or where a grant recorded none and nobody
+    held the implementer role: the range waits for a person. A grant given in a session polyctl did not start records
+    none either. The implementer role stands in for it there, as docs/roles.md says, but not in a capability-matrix
+    project (`strict`), which takes a family from its bindings alone: that range waits too.
     """
     from . import tiers as T
     author = author if isinstance(author, dict) else {}
@@ -165,7 +167,8 @@ def _range_families(author):
         roles += [by["implementer"] for by in claimed.get("stated_by") or []
                   if isinstance(by, dict) and isinstance(by.get("implementer"), dict) and by["implementer"]]
         roles = _named_since(roles, roles)
-        if not all(map(_role_family, roles)) or (author.get("grant") and not author.get("family")):
+        unrecorded = author.get("grant") and not author.get("family")
+        if not all(map(_role_family, roles)) or (unrecorded and (author.get("strict") or not roles)):
             return []
         families |= set(map(_role_family, roles))
     return sorted((families - {None}) | set(A.authorship_families(claimed)))

@@ -354,9 +354,10 @@ same-family tier reaches it, since the grant recorded that family and never its 
 candidate with `polyctl review --author` are added to the one the grant recorded for the role that landed it, and never
 replace it; the review's header calls them stated, not proven. Where no person made the statement, the family of
 whoever held the implementer role when it was made, and when the grant was given, is held to as well, and where one of
-them names no family, or the grant was given in a session polyctl did not start and so recorded none, the range waits,
-its author not established, until a person names the author with
-`polyctl catchup --author-family <family> --by <name>`. A commit of the lite window is held to the same rule. A
+them names no family the range waits, its author not established, until a person names the author with
+`polyctl catchup --author-family <family> --by <name>`. A grant given in a session polyctl did not start records no
+family: the implementer role's stands in for it, and in a capability-matrix project the range waits for a person
+instead. A commit of the lite window is held to the same rule. A
 person's review of exactly the range (`polyctl person-review --commits <range> --by <name>`, with
 the range `polyctl catchup --plan` names) holds whichever family wrote it, and `polyctl catchup` closes the
 waiver on it with no reviewer started.
