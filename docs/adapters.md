@@ -63,7 +63,8 @@ and left the file unchanged; asked to list every tool, it named none that writes
 to one of the person's MCP tools ended on an empty response with `denied_actions`
 `mcp` and the notice `jetski: no output produced - a tool required the "mcp" permission that headless mode
 cannot prompt for, so it was auto-denied`; and a control print run without the agent wrote a file and ran a
-command and left both behind. Two caveats follow: (a) without the agent file agy's print run now writes and
+command and left both behind. Measured again on agy 1.6.4 on 2026-12-25 with `gemini-4-neon-medium`: it answered
+the marker word, said it has read-only access and no tool that runs a command, and left no file behind. Two caveats follow: (a) without the agent file agy's print run now writes and
 runs commands, so the agent file is the only barrier; (b) the person's MCP servers stay attached to the
 agent (`mcpServers: []` does not detach them) and a call to one is refused only because no rule allows it,
 which the settings gate below covers. The person's MCP servers stay attached to every agent,

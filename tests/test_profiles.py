@@ -57,7 +57,7 @@ def test_agy_profile_with_effort(project):
         "adapter": "antigravity",
         "session": "auto",
         "name": "agy",
-        "model": "gemini-4-argon-high",
+        "model": "gemini-4-neon-high",
         "effort": "high",
     }
 
@@ -76,13 +76,13 @@ def test_every_profile_pairs_shipped_adapters_of_different_families_and_engines_
 
     expected = {
         "agy-codex": (
-            ("antigravity", "agy", "gemini-4-argon-high", "google", "full"),
+            ("antigravity", "agy", "gemini-4-neon-high", "google", "full"),
             ("codex", "gpt-6.3-astra", "openai", "partial"),
             ("claude-code", "full"),
         ),
         "codex-agy": (
             ("codex", "codex", "gpt-6.3-astra", "openai", "partial"),
-            ("antigravity", "gemini-4-argon-high", "google", "full"),
+            ("antigravity", "gemini-4-neon-high", "google", "full"),
             ("claude-code", "full"),
         ),
         "claude-codex": (
