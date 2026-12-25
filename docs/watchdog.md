@@ -85,6 +85,11 @@ Order matters: each guard sees only what the ones above left standing.
 
 When `catchup.every_hours` is above 0, a cycle starts one detached `polyctl catchup --limit` (from `catchup.limit`) for the open review and gates waivers. That run spends the reviewer's quota. The default `0` starts none, and a person runs `polyctl catchup` as before. A pid counts only while its command is the catch-up this schedule started, and the interval from `last_catchup` holds the next one, including after exit 3, so a reviewer that decided nothing waits out the hours. A dry cycle prints `would start a catch-up` and starts nothing. Exit 1 tells a person once, `catchup-failed`, and the next six hours add no second.
 
+*In polyctl since slice RUN-COMMAND: `polyctl run` starts the same turn on request, through the same functions and
+under the same cycle lock. It asks the guards that hold for any turn (−1, −1b, 0, 1b, 3, 4, 4b, the harness
+configuration and the command), reaps, parks and rings nothing, and passes over those that only say a nudge would be
+useless (2, 2b, 4c, 5) ([slices.md](slices.md#one-job-from-another-program)).*
+
 Anomalies (`anomalies()`) are computed before the chain and delivered as facts:
 one file per condition, grouped per kind with a count. Handling a report lets that
 condition be reported again with a new mail ID. Its envelope keeps the anomaly's

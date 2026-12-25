@@ -857,6 +857,26 @@ def unattended_flags(adapter, argv):
     return [], None
 
 
+def first_turn_argv(adapter):
+    """The argv template of an implementer turn in a session of its own: the adapter's `send`, granted what its resume
+    is (RUN-COMMAND).
+
+    An allowlist lives in `resume` where an adapter has one, and `send` carries none: started as it stands, the first
+    turn would be given `trust_all`, a wider grant than every turn after it. It carries `options.implementer_tools`
+    in the harness's own flag instead. Where resume has no allowlist, `unattended_flags` decides for both alike.
+    """
+    options = (adapter or {}).get("options") or {}
+    send = (adapter or {}).get("send") if isinstance((adapter or {}).get("send"), dict) else {}
+    resume = (adapter or {}).get("resume") if isinstance((adapter or {}).get("resume"), dict) else {}
+    argv = [str(part) for part in send.get("argv") or []]
+    if not argv or carries_scope(argv) or not carries_scope(resume.get("argv")):
+        return argv
+    flag, tools = options.get("allowed_tools"), options.get("implementer_tools")
+    if not isinstance(flag, list) or not isinstance(tools, str) or not tools:
+        return []                       # nothing narrows it as its resume is narrowed, so nothing starts
+    return argv + [str(part).replace("{tools}", tools) for part in flag]
+
+
 def _flag_pairs(parts):
     """[(flag, value or None)] of an argv fragment: each flag, with the word after it when that is no flag."""
     parts = [str(part) for part in parts or []]

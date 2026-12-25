@@ -340,6 +340,9 @@ def test_the_core_holds_no_declared_stop_reason_and_no_unattended_argument_where
     for path in sorted((ROOT / "src" / "polyctl").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         docs = _docstrings(tree) | _own_vocabulary(tree, protocol=path.name == "acp.py")
+        # `detect.get("headless")` names the field the arguments are declared in, and dsh's argument is that word too.
+        docs |= {id(node.args[0]) for node in ast.walk(tree) if isinstance(node, ast.Call) and node.args
+                 and ast.unparse(node.func) == "detect.get"}
         found += [f"{path.name}:{node.lineno} {node.value!r}" for node in ast.walk(tree)
                   if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs
                   and node.value in reasons]

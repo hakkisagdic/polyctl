@@ -182,6 +182,7 @@ on 2026-09-17, and the reason in full in each adapter:
 | `omp` | implementer | `--approval-mode yolo` | kept: yolo is omp's default |
 | `qoder` | implementer | `--permission-mode accept_edits`, `--allowed-tools` | in place of `--dangerously-skip-permissions`: each command of the loop is named, and `dont_ask` would deny the implementer's own writes (measured) |
 | `qwen` | implementer | `--approval-mode auto-edit`, `--allowed-tools` | in place of `--yolo`: each command of the implementer's loop, named |
+| `deepseek` | implementer | `--permission-mode=workspace-write`, `--approval-policy=never` | in place of `danger-full-access`: its file sandbox stays on, and a call that would ask is refused |
 | `reasonix` | implementer | `--permission-mode=workspace-write` | in place of `danger-full-access`: its own sandbox stays on |
 
 ### A grant admits what a command rewriter makes of the commands it names
@@ -707,7 +708,7 @@ the adapter says so in its `disclaimer`. **Reviewer** is whether the adapter can
 | `aider` | `aider` | untested | ineligible | Aider |
 | `amazon-q` | `amazon-q` | untested | ineligible | Amazon Q Developer CLI |
 | `command-code` | `command-code` | partial | ineligible | Command Code (cmd) |
-| `deepseek` | `deepseek` | untested | ineligible | DeepSeek harness / CLI |
+| `deepseek` | `deepseek` | untested | ineligible | DeepSeek Harness |
 | `gemini` | `gemini` | untested | ineligible | Google Gemini CLI |
 | `ollama` | `ollama` | untested | ineligible | Ollama (local models) |
 | `qoder` | `qoder` | partial | eligible | Qoder CLI |

@@ -86,6 +86,8 @@ the pre-commit hook refuses every other commit; push is never granted
   instructions an agent wrote there wait for a person to read them (`polyctl harness seen`).
 - **Keeps going.** A board of pre-authorised work: a slice waiting on you is parked with its
   reason, and when the queue runs dry the architect is woken to refill it.
+- **Takes a job from a program.** `polyctl run --acceptance "…" "<job>"` hands the implementer one job and answers
+  with an exit code and, with `--json`, one document ([slices](docs/slices.md#one-job-from-another-program)).
 - **Catches up.** A review you waive is recorded, and `polyctl catchup` has a reviewer of another
   family review the landed range later.
 - **Checks specs.** `polyctl spec check <slice>` checks required sections, test traces and
