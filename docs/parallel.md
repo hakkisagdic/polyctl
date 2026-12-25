@@ -115,7 +115,7 @@ interrupt, and its exit with it.*
 `polyctl lane remove` refuses a lane whose worktree holds changes nobody committed, other than the
 links and the file polyctl put there, or a review in flight, and names them. Otherwise it removes
 polyctl's links first, so nothing can reach through one into the main checkout, and retires the rest
-as `polyctl worktrees prune` does: the lane's `.polyctl/` state and the mailbox archived, its branch tip kept at
+as `polyctl worktrees prune` does: the lane's `.polyctl/` state, review artefacts and the mailbox archived, its branch tip kept at
 `refs/polyctl/archive/lane/<lane>-<stamp>`, its worktree and its branch removed. A lane whose
 directory someone deleted is retired all the same. Both status rechecks during removal
 use the lane's prepared-file rules, even if Git's ignore entries have disappeared;

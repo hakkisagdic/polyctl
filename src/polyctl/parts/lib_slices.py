@@ -358,30 +358,53 @@ def _git_worktree_cleanup(root, *args):
     return _git_output(root, "worktree", *args)
 
 
-def _mailbox_archive_part(name):
-    """The mailbox directory prune may copy out of a worktree, or `(None, why)`.
+def _archive_part(name, what):
+    """The directory prune may copy out of a worktree for the setting `what`, or `(None, why)`.
 
     The name is used only when it is one relative path with no `..` and not absolute.
     `_coordination_dirs` applies that same bound, inline, and there is no separate helper
     beside `_is_coordination_path`: a setting must not point outside the tree it names.
     """
     if not isinstance(name, str):
-        return None, "the mailbox name is not a relative path"
+        return None, f"the {what} name is not a relative path"
     raw = name.replace("\\", "/")
     while raw.startswith("./"):
         raw = raw[2:]
     if os.path.isabs(name) or os.path.isabs(raw) or raw.startswith("/") \
             or os.path.splitdrive(name)[0] or os.path.splitdrive(raw)[0]:
-        return None, "the mailbox name is absolute"
+        return None, f"the {what} name is absolute"
     raw = raw.rstrip("/")
     if any(part == ".." for part in raw.split("/")):
-        return None, "the mailbox name leaves the worktree"
+        return None, f"the {what} name leaves the worktree"
     normal = os.path.normpath(raw).replace("\\", "/") if raw else ""
     if normal in ("..",) or normal.startswith("../"):
-        return None, "the mailbox name leaves the worktree"
+        return None, f"the {what} name leaves the worktree"
     if not normal or normal == "." or any(part in ("", ".") for part in normal.split("/")):
-        return None, "the mailbox name is not a path inside the worktree"
+        return None, f"the {what} name is not a path inside the worktree"
     return normal, None
+
+
+def _archive_parts(tree, names):
+    """Those of `names` that are directories in `tree`, each once: a copy of a directory holds what is under it.
+
+    Two names that differ in case alone are one directory where the filesystem says so. One reached through a link
+    below the other is no part of its copy, which holds the link: both stay, the second copy finds its name taken,
+    and prune stops with the worktree as it was.
+    """
+    def under(part, other):
+        words, depth = part.split("/"), other.count("/") + 1
+        head = "/".join(words[:depth])
+        if head != other and not (head.lower() == other.lower() and os.path.samefile(
+                os.path.join(tree, head), os.path.join(tree, other))):
+            return False
+        return not any(os.path.islink(os.path.join(tree, *words[:end])) for end in range(depth + 1, len(words) + 1))
+
+    parts = []
+    for name in sorted((name for name in names if os.path.isdir(os.path.join(tree, name))),
+                       key=lambda name: name.count("/")):
+        if not any(under(name, other) for other in parts):
+            parts.append(name)
+    return parts
 
 
 def prune_worktree(root, fact, apply=False, now=None, lane=None):
@@ -389,7 +412,7 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
 
     The `.polyctl/` state, review artefacts and the mailbox go to ~/.polyctl/archive/<project>/,
     and the branch tip stays reachable as refs/polyctl/archive/<branch>-<stamp>, so what the
-    worktree held can still be read after it is gone. A mailbox name that is absolute or
+    worktree held can still be read after it is gone. A mailbox or reviews name that is absolute or
     leaves the worktree is not copied, and the copy finishes before the worktree is removed.
     """
     import shutil
@@ -411,23 +434,23 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
     name = os.path.basename(os.path.normpath(fact["path"]))
     archive = os.path.join(HOME, ".polyctl", "archive", project_key(root), f"worktree-{name}-{stamp}")
     steps = []
-    # Mail the dirty check exempts still lives only in the worktree; archive it with the rest.
-    # record=False: a dry run must not write a session while it reads the mailbox name.
-    mailbox_name = load_config(root, record=False).get("mailbox", "agent-mail")
-    mailbox_part, mailbox_why = _mailbox_archive_part(mailbox_name)
-    parts = [".polyctl", "semantic-review"]
-    if mailbox_part is not None and mailbox_part not in parts:
-        parts.append(mailbox_part)
-    for part in parts:
-        source = os.path.join(fact["path"], part)
-        if os.path.isdir(source):
-            steps.append(f"archive {part}/ to {archive}")
-            if apply:
-                shutil.copytree(source, os.path.join(archive, part), symlinks=True)
-    if mailbox_part is None:
-        shown = mailbox_name if isinstance(mailbox_name, str) and mailbox_name \
-            and mailbox_name == " ".join(mailbox_name.split()) else "the configured mailbox"
-        steps.append(f"archive nothing for mailbox {shown}: {mailbox_why}")
+    # Mail and reviews the dirty check exempts still live only in the worktree; archive them with the rest.
+    # record=False: a dry run must not write a session while it reads the two names.
+    cfg = load_config(root, record=False)
+    names, refused = [".polyctl", "semantic-review"], []
+    for what, name in (("reviews", cfg.get("reviews") or "semantic-review"),
+                       ("mailbox", cfg.get("mailbox", "agent-mail"))):
+        part, why = _archive_part(name, what)
+        if part is not None:
+            names.append(part)
+            continue
+        shown = name if isinstance(name, str) and name and name == " ".join(name.split()) else f"the configured {what}"
+        refused.append(f"archive nothing for {what} {shown}: {why}")
+    for part in _archive_parts(fact["path"], names):
+        steps.append(f"archive {part}/ to {archive}")
+        if apply:
+            shutil.copytree(os.path.join(fact["path"], part), os.path.join(archive, part), symlinks=True)
+    steps += refused
     if fact["branch"]:
         steps.append(f"keep {fact['branch']} at refs/polyctl/archive/{fact['branch']}-{stamp}")
         if apply:

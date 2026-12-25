@@ -240,6 +240,34 @@ def test_gain_all_totals_across_two_projects_in_text_and_json(project, tmp_path,
     assert payload["total"] == {"slices": 2, "spend": 16, "turns": 3}
 
 
+def test_gain_all_total_row_is_bold_on_a_terminal_and_plain_under_no_color_and_in_json(
+        project, tmp_path, monkeypatch, capsys):
+    _freeze_clock(monkeypatch)
+    second = _make_project(tmp_path, "proj2")
+    _landed(project)
+    _landed(second)
+    monkeypatch.setattr(A, "session_paths", lambda cfg: (None, None))
+    monkeypatch.setattr(A, "recall_roots",
+                        lambda root=None: [("proj", project["root"]), ("proj2", second["root"])])
+    monkeypatch.setattr(A, "terminal", lambda stream=None: True)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    def total_row(out):
+        [row] = [line for line in out.splitlines() if "2 slice(s) · " in line]
+        return row
+
+    assert cli.cmd_gain(project, _args(all=True)) == 0
+    assert total_row(capsys.readouterr().out).startswith("\x1b[1mtotal\x1b[0m ")
+    assert cli.cmd_gain(project, _args(all=True, json=True)) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\\u001b" not in out and json.loads(out)["total"]["slices"] == 2
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert cli.cmd_gain(project, _args(all=True)) == 0
+    out = capsys.readouterr().out
+    assert total_row(out).startswith("total ") and "\x1b" not in out
+
+
 def test_gain_all_reports_unreadable_second_project_without_aborting_first(project, tmp_path, monkeypatch, capsys):
     _freeze_clock(monkeypatch)
     _landed(project)
