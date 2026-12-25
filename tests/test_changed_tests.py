@@ -255,6 +255,21 @@ def test_the_andon_file_is_read_only_where_the_variable_names_it(repo, tmp_path,
         [f"the file POLYCTL_PREPUSH_ANDON names {reason}"] if reason else [])
 
 
+def test_an_andon_path_with_no_file_is_named_on_standard_error(repo, tmp_path):
+    """FAB-4847: a mistyped path read as a file that marks nothing, and nothing said so."""
+    refs = _commit(repo, {"docs/guide.md": "more\n"})
+
+    def said(path):
+        return subprocess.run([sys.executable, str(HOOKS / "changed_tests.py"), "--affected"], input=refs, cwd=str(repo),
+                              capture_output=True, text=True, check=True,
+                              env=dict(os.environ, POLYCTL_PREPUSH_ANDON=str(path))).stderr
+
+    (tmp_path / "andon.json").write_text(json.dumps({"state": "green"}), encoding="utf-8")
+    assert said(tmp_path / "andon.json") == "" == said("")
+    assert said(tmp_path / "andno.json") == (
+        f"pre-push: POLYCTL_PREPUSH_ANDON names no file, so nothing is read from it: {tmp_path / 'andno.json'}\n")
+
+
 # ---- the hook ----
 
 

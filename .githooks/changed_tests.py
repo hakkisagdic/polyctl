@@ -195,7 +195,8 @@ def andon():
     """Why the file POLYCTL_PREPUSH_ANDON names stops a selection, or None. Unset, nothing is read.
 
     It is a JSON object with a `state`, or one that holds such an object under `polyctl`. A file that is not there
-    marks nothing; one that is there and does not say green (or yesil) is taken as red.
+    marks nothing, and is named on standard error, since a mistyped path marks nothing either (FAB-4847); one that is
+    there and does not say green (or yesil) is taken as red.
     """
     path = os.environ.get("POLYCTL_PREPUSH_ANDON")
     if not path:
@@ -203,6 +204,7 @@ def andon():
     try:
         data = json.loads(read(path))
     except FileNotFoundError:
+        print(f"pre-push: POLYCTL_PREPUSH_ANDON names no file, so nothing is read from it: {path}", file=sys.stderr)
         return None
     except (OSError, ValueError) as error:
         return f"the file POLYCTL_PREPUSH_ANDON names cannot be read ({type(error).__name__})"

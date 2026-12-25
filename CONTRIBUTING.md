@@ -83,7 +83,7 @@ It runs the whole suite instead, and prints each reason, when:
 - more than 40% of the test files are selected (`AFFECTED_CAP` in `.githooks/changed_tests.py`);
 - `POLYCTL_PREPUSH_ANDON` names a file that exists and does not say polyctl is green. The file is
   JSON: an object with a `state` of `green` or `red`, or one that holds such an object under
-  `polyctl`. Unset, nothing is read;
+  `polyctl`. Unset, nothing is read; a path with no file there stops nothing and is named on standard error;
 - git cannot compare what is pushed, the selection fails, or it is empty.
 
 Most modules of the package import each other, so a change to one of them usually passes the

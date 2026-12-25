@@ -24,7 +24,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 ### Contributing
 
 - A pull request has one required test check, `inis-test`, and one reading check, `inis-okuma`: a change waits until someone other than its writer has read that exact commit, unless it touches only documents or adds lines to tests, and the label `inis-beklet` holds a change back. `.github/landing/README.md` has the rules (FAB-5107).
-- `POLYCTL_PREPUSH_SCOPE=affected` has the pre-push hook run the tests the pushed commits can reach and the critical ones (`# gate: kritik`) in place of the whole suite. It runs the whole suite, and prints why, wherever that selection cannot stand in for it. Unset, the hook runs as before (FAB-4847).
+- `POLYCTL_PREPUSH_SCOPE=affected` has the pre-push hook run the tests the pushed commits can reach and the critical ones (`# gate: kritik`) in place of the whole suite. It runs the whole suite, and prints why, wherever that selection cannot stand in for it. A `POLYCTL_PREPUSH_ANDON` path with no file there is named on standard error. Unset, the hook runs as before (FAB-4847).
 - The pre-push hook of this repository first runs the program `git config hooks.privateScan` names, with the arguments and the refs git gave the hook. The push stops when the program refuses, or when the key names no program that can run. Unset, the hook runs as before (FAB-2068).
 
 ### Behaviour changes
