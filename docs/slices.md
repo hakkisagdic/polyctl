@@ -84,9 +84,11 @@ use configured reviewers rather than collected stand-in answers.
 
 A row with a `type:` has its spec checked before a review starts, as
 `polyctl spec check <slice>` does: findings stop a feature or enterprise review and warn
-for bugfix and poc ([specs.md](specs.md)). `slice add` always writes `type:`, so a slice it
-added needs a spec before review; a row without a type, as `board add` writes it, needs none
-unless it names one with `spec:`.
+for bugfix and poc ([specs.md](specs.md)). `slice add` writes
+`type: feature` when no type is given, so a feature row that names no spec with `spec:` and
+has none at `docs/specs/<slice>.md` is reviewed with a warning; an enterprise row without a
+spec is stopped. A row without a type, as `board add` writes it, is checked only when it names
+one with `spec:`.
 
 The `spec` field is a second, separate requirement: a gate named `spec` in the selected
 verification profile, which must run and pass. polyctl declares none, so the project names

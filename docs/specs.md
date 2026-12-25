@@ -22,7 +22,8 @@ different types is refused, whichever types they are.
 
 Before a prospective review starts, both `polyctl review` and `polyctl review submit`
 run the same check for a row carrying `type:`, `work-type:` or `spec:`. A feature or enterprise
-failure starts no reviewer. Rows with none of these fields keep their existing
+failure starts no reviewer, with one exception: a `type: feature` row that names no `spec:`
+and has no file at the default path is reviewed with a warning. Rows with none of these fields keep their existing
 acceptance-boundary behavior. Submitted reviews check at submission; the background
 runner does not check the next running slice. Retrospective reviews keep their landed
 boundary. This is a spec readiness check, not a persisted commit grant or a replacement

@@ -84,9 +84,11 @@ yanıtları yerine yapılandırılmış incelemecileri kullanır.
 
 `type:` alanı olan bir satırın şartnamesi, inceleme başlamadan önce
 `polyctl spec check <slice>` ile aynı biçimde denetlenir: bulgular feature ve enterprise
-incelemesini durdurur, bugfix ve poc için uyarıdır ([specs.md](specs.md)). `slice add`
-her zaman `type:` yazar; bu yüzden onunla eklenen dilimin incelemeden önce şartnamesi
-olmalıdır. `board add`'in yazdığı türsüz satırda, `spec:` alanı yoksa bu gerekmez.
+incelemesini durdurur, bugfix ve poc için uyarıdır ([specs.md](specs.md)). Tür
+verilmezse `slice add` `type: feature` yazar; bu yüzden `spec:` ile şartname göstermeyen ve
+`docs/specs/<slice>.md` dosyası da olmayan feature satırı uyarıyla incelenir, şartnamesiz
+enterprise satırı ise durur. `board add`'in yazdığı türsüz satır yalnız `spec:` ile şartname
+gösterirse denetlenir.
 
 `spec` alanı ayrı, ikinci bir koşuldur: seçilen doğrulama profilinde `spec` adlı bir
 kontrol çalışıp geçmelidir. polyctl böyle bir kontrol tanımlamaz; komutunu proje

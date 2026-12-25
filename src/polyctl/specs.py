@@ -137,6 +137,7 @@ def check(cfg, item):
         required = cfg.get("work_types", {}).get(kind, {}).get("required_sections", REQUIRED_SECTIONS)
         path = notes.get("spec")
         if not path:
+            result["undeclared"] = not os.path.lexists(os.path.join(cfg["root"], "docs", "specs", f"{item['id']}.md"))
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", item["id"]):
                 raise ValueError("slice id needs an explicit project-relative spec path")
             path = f"docs/specs/{item['id']}.md"

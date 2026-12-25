@@ -529,9 +529,30 @@ def test_gates_and_spec_check_refuse_the_same_invalid_table(project, capsys, ove
     assert _command(cfg, "slice", "add", "S2", "next", "--acceptance", "works") == 2
 
 
+def test_a_feature_slice_that_names_no_spec_is_warned_and_reviewed(project, tmp_path, capsys):
+    root = Path(project["root"])
+    _repo_with_change(str(root))
+    cfg, _ = _reviewer(project, tmp_path)
+    (root / ".polyctl" / "board.md").write_text("# Board\n\n## running\n\n## queued\n", encoding="utf-8")
+    assert _command(project, "slice", "add", "S7", "store", "--acceptance", "works") == 0
+    assert _command(project, "slice", "start", "S7") == 0
+    capsys.readouterr()
+    assert cli.cmd_review(cfg, _review_args()) == 0
+    out = capsys.readouterr().out
+    assert "spec S7 (feature): WARN" in out and "docs/specs/S7.md" in out
+
+    # A broken table is not a missing spec, and an explicit check still fails.
+    broken = dict(cfg, work_types={"feature": {"required_sections": "problem"}})
+    assert cli._review_spec_check(broken, A.running_slice(str(root))) == 1
+    assert _command(project, "spec", "check", "S7") == 1
+
+
 @pytest.mark.parametrize("kind", ["feature", "enterprise"])
 def test_a_slice_added_with_a_type_has_its_spec_checked_before_review(project, monkeypatch, capsys, kind):
     root = Path(project["root"])
+    if kind == "feature":                       # an enterprise slice needs one; a feature's is checked once it is there
+        (root / "docs" / "specs").mkdir(parents=True)
+        (root / "docs" / "specs" / "S7.md").write_text("# incomplete\n", encoding="utf-8")
     _repo_with_change(str(root))
     (root / ".polyctl" / "board.md").write_text("# Board\n\n## running\n\n## queued\n", encoding="utf-8")
     assert _command(project, "slice", "add", "S7", "store", "--acceptance", "works", "--type", kind) == 0
@@ -542,7 +563,7 @@ def test_a_slice_added_with_a_type_has_its_spec_checked_before_review(project, m
     for words in (["review"], ["review", "submit"]):
         assert _command(project, *words) == 1
         out = capsys.readouterr().out
-        assert f"spec S7 ({kind}): FAIL" in out and "S7.md" in out
+        assert f"spec S7 ({kind}): FAIL" in out
 
 
 @pytest.mark.parametrize("kind", sorted(A.WORK_TYPE_PROFILES))
