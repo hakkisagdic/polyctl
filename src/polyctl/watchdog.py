@@ -34,6 +34,7 @@ Run it from cron/launchd every couple of minutes, or once by hand.
 """
 import argparse
 from contextvars import ContextVar
+import hashlib
 import json
 import math
 import os
@@ -224,7 +225,9 @@ TOAST_SCRIPT = (
 def desktop_notify(title, msg, cfg=None):
     """A desktop notification where the platform has one; never an exception (audit).
 
-    `osascript` exists only on macOS. Elsewhere its FileNotFoundError ended the cycle
+    On macOS the banner is keyflip's own app when keyflip is installed, and Script Editor's
+    through `osascript` when it is not (NOTIFY-KEYFLIP). `osascript` exists only on macOS.
+    Elsewhere its FileNotFoundError ended the cycle
     before the notice was recorded or the state saved. On Windows a toast is shown
     through PowerShell when the project's `toast` feature is on (#9); unverified on a
     Windows machine until the Windows lane runs it. Windows' own PowerShell comes from its
@@ -242,6 +245,9 @@ def desktop_notify(title, msg, cfg=None):
         except (OSError, subprocess.SubprocessError):
             return False
         return done.returncode == 0
+    keyflip = A.runnable_binary("keyflip") if sys.platform == "darwin" else None
+    if keyflip:
+        return _keyflip_notify(keyflip, title, msg)
     osascript = A.program_path("osascript") if sys.platform == "darwin" else None
     if not osascript:
         return False
@@ -252,6 +258,30 @@ def desktop_notify(title, msg, cfg=None):
         return True
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def _keyflip_notify(keyflip, title, msg):
+    """One banner from keyflip's signed app, which has its own name, icon and notification permission; never an exception.
+
+    Script Editor owns a banner `osascript` shows, so a click on it opens an empty window. An
+    answer other than 0 - no app built, no permission - shows nothing and keyflip writes it to
+    its own log; `osascript` is not tried after it, or the same alert would come from one name
+    today and the other tomorrow. The caller records the notice either way.
+
+    Title and body travel as arguments of their own, never in a script. A banner replaces the
+    earlier one with the same title: the group is a digest, since keyflip refuses one with a
+    space or a letter outside ASCII. keyflip is a node program and a launchd job's PATH may
+    hold no node, so it gets child_path() behind its own directory.
+    """
+    title, msg = str(title).strip() or "polyctl", str(msg).strip()
+    group = "polyctl/" + hashlib.sha256(title.encode("utf-8", "replace")).hexdigest()[:16]
+    try:
+        done = subprocess.run([keyflip, "notify", "send", "--title", title, "--body", msg or title, "--group", group],
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=20, cwd=A.HOME,
+                              env=dict(os.environ, PATH=os.path.dirname(keyflip) + os.pathsep + child_path()))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
 
 
 def notify(title, msg, root=None, key=None, window=1800, audience=None, level=None,

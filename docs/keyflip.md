@@ -117,6 +117,9 @@ that actually knows about it, rather than through a second detector in `polyctl`
 keyflip notify set --desktop --events quota,switch
 ```
 
+On macOS polyctl's own desktop alarms go through keyflip's app too, with `keyflip notify send`
+([alarms.md](alarms.md#channels)).
+
 ## Integration point 6 — adapter discovery
 
 `keyflip agents` already enumerates other tools' memory and config locations

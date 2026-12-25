@@ -222,7 +222,12 @@ resume would send and writes nothing. A silence under the threshold changes noth
 
 ## Channels
 
-- Desktop: `osascript` notification, always on.
+- Desktop, always on. On macOS with keyflip installed the banner comes from keyflip's own app
+  (`keyflip notify send`): a later one with the same title replaces the one before it. Without
+  that app or its notification permission no banner is shown, the alarm is still recorded and
+  still goes to the channels below, and keyflip's `notify.log` says why. Without keyflip it is an
+  `osascript` notification, which macOS shows as Script Editor's. *In polyctl since slice
+  NOTIFY-KEYFLIP.*
 - Telegram: `polyctl telegram setup` — see [telegram.md](telegram.md). An alarm's text is sent
   as written, so an underscore in a report's name cannot make the phone refuse the message
   as broken markup.
