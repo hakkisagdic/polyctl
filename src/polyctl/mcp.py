@@ -1160,8 +1160,10 @@ def call(name, args, cfg, allow_verify, role=None, project_scope=None, closed=()
                              "only what polyctl_inbox lists. Mail to the architect, and the watchdog's, is acknowledged by "
                              f"the one it is for, with `{mail_ack_cmd}`; leave it where it is."}
         if A.mail_recipient_role(mid, cfg, root=root) == "anyone":
-            A.mail_ledger_append(root, {"event": "consumed", "id": mid, "by": reader,
-                                        "outcome": args.get("outcome", "applied")})
+            if not A.mail_ledger_append(root, {"event": "consumed", "id": mid, "by": reader,
+                                               "outcome": args.get("outcome", "applied")}):
+                return {"error": f"{mid} is not acknowledged: .polyctl/ledger/mail.jsonl cannot be written, and that row "
+                                 "is the acknowledgement. Try again once it can be."}
         else:
             # Re-verify containment and lstat+S_ISREG immediately before removing or ingesting to
             # narrow the TOCTOU window (full closure would require dir_fd / O_NOFOLLOW).

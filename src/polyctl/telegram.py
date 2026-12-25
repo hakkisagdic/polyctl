@@ -18,6 +18,7 @@ with a marker they must remember is how a channel gets ignored.
 Standard library only. Long polling — a webhook needs a public endpoint, and
 nothing else here does.
 """
+import hashlib
 import json
 import os
 import sys
@@ -163,6 +164,19 @@ def send(text, root=None, keyboard=None):
     return n
 
 
+def _project_mark(root):
+    return hashlib.sha256(os.path.realpath(root).encode(UTF8, "surrogatepass")).hexdigest()[:8]
+
+
+def button(root, did, key):
+    """What a button sends back when it is tapped: the question, the option, and the project that asked.
+
+    A question's id is the moment it was asked, so two projects that share a bot can each have one under the
+    same id, and the tap answered the one whose poller read it.
+    """
+    return f"{did}:{key}:{_project_mark(root)}"
+
+
 def _offset_path():
     return os.path.join(A.HOME, ".polyctl", "telegram-offset")
 
@@ -206,7 +220,11 @@ def poll(root, cfg_project, seconds=25):
                 api(cfg, "answerCallbackQuery", callback_query_id=cq["id"],
                     text=language.text(project, "telegram.unauthorised"))
                 continue
-            did, _, keyv = (cq.get("data") or "").partition(":")
+            did, keyv, mark = ((cq.get("data") or "").split(":") + ["", ""])[:3]
+            if mark and mark != _project_mark(root):        # one sent before the mark was added carries none
+                api(cfg, "answerCallbackQuery", callback_query_id=cq["id"],
+                    text=language.text(project, "telegram.other-project"))
+                continue
             try:
                 rec = A.answer(root, did, keyv,
                                by=(cq.get("from") or {}).get("username") or chat)

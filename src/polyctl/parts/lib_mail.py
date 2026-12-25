@@ -28,6 +28,9 @@ def _window_adapter():
                  if ((adapter.get("telemetry") or {}).get("quota") or {}).get("argv")), None)
 
 
+WINDOW_SECONDS = {"w": 7 * 86400, "d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
 def provider_window(name):
     """The machine-wide usage window keyflip reports for a provider, parsed.
 
@@ -47,11 +50,11 @@ def provider_window(name):
         if not m:
             continue
         w = re.search(r"\b(\d+[hdw])\b", line)
-        r = re.search(r"resets?\s+(?:in\s+)?([0-9hms ]+)", line)
+        r = re.search(r"resets?\s+(?:in\s+)?((?:\d+\s*[wdhms]\b\s*)+)", line)
         secs = 0
         if r:
-            for n, u in re.findall(r"(\d+)\s*([hms])", r.group(1)):
-                secs += int(n) * {"h": 3600, "m": 60, "s": 1}[u]
+            for n, u in re.findall(r"(\d+)\s*([wdhms])", r.group(1)):
+                secs += int(n) * WINDOW_SECONDS[u]
         return {"pct": int(m.group(1)), "window": w.group(1) if w else "?",
                 "resets_in": r.group(1).strip() if r else "?", "resets_s": secs,
                 "raw": line.strip()}
@@ -92,7 +95,8 @@ def rotate_if_exhausted(cfg, argv, who, on_wait=None):
     ceiling = settings.get(None, "quota.block_percent")
     window = provider_window(provider)
     if not window or window["pct"] < ceiling:
-        return {"ok": True, "provider": provider, "rotated": False, "text": "headroom"}
+        return {"ok": True, "provider": provider, "rotated": False,
+                "text": "headroom" if window else f"{provider} window unreadable"}
     from .storage import _exclusive_lock
     os.makedirs(os.path.join(HOME, ".polyctl"), exist_ok=True)
     if on_wait is not None:
@@ -105,8 +109,8 @@ def rotate_if_exhausted(cfg, argv, who, on_wait=None):
             keyflip = program_path("keyflip")        # never one the current directory holds (WINDOWS-NO-CWD-EXEC)
             if keyflip is None:
                 raise FileNotFoundError("keyflip is not on PATH")
-            subprocess.run([keyflip, "next", "--strategy", "best"], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            done = subprocess.run([keyflip, "next", "--strategy", "best"], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
         except Exception as exc:                      # a rotation that cannot run is not a headroom
             return {"ok": False, "provider": provider, "rotated": False,
                     "text": f"{provider} window {window['pct']}% used and keyflip could not rotate: {exc}"}
@@ -119,6 +123,11 @@ def rotate_if_exhausted(cfg, argv, who, on_wait=None):
     if after and after["pct"] < ceiling:
         return {"ok": True, "provider": provider, "rotated": True,
                 "text": f"rotated through keyflip for the {who}: {provider} now {after['pct']}% used"}
+    if done.returncode:
+        said = shown_text((done.stderr or done.stdout or b"").decode(UTF8, "replace").strip()[:200])
+        return {"ok": False, "provider": provider, "rotated": False,
+                "text": f"{provider} is spent and keyflip could not rotate for the {who}: "
+                        f"it ended with {done.returncode}" + (f" ({said})" if said else "")}
     return {"ok": False, "provider": provider, "rotated": True,
             "text": f"no {provider} account has headroom after rotating for the {who}"}
 
@@ -258,11 +267,9 @@ def fanout_verdict(root, cfg, agents, per_agent_tokens=None, provider=None):
                        f"{fc['max_agents']} and record each")
     now = time.time()
     span = 5 * 3600
-    if win and win.get("window", "").endswith("h"):
-        try:
-            span = int(win["window"][:-1]) * 3600
-        except ValueError:
-            pass
+    length = re.fullmatch(r"(\d+)([hdw])", (win or {}).get("window") or "")
+    if length:                                      # a window of days read as one of five hours forgot its limit hit
+        span = int(length.group(1)) * WINDOW_SECONDS[length.group(2)]
     window_start = now - (span - win["resets_s"]) if win and win.get("resets_s") else now - span
     for r in reversed(fanout_history(root, 10)):
         if r.get("limit_hit") and r["at"] >= window_start:
@@ -624,8 +631,13 @@ def bump_repeat(path, cfg=None):
     line = language.text(cfg, "mail.repeated", repeat=language.marker(cfg, "repeat"), n=n,
                          at=time.strftime('%Y-%m-%d %H:%M'))
     body = re.sub(rf"^{label}: \d+.*$", line, body, flags=re.M) if m else body.rstrip("\n") + "\n\n" + line + "\n"
+    from .storage import replace_file_durably
     try:
-        open(path, "w", encoding=UTF8).write(body)
+        # Opened to be written, the report was empty from then on, and stayed so on a full disk.
+        replace_file_durably(path, body.encode(UTF8))
+    except OSError:
+        return n - 1                                    # it stands as it was
+    try:
         os.utime(path, (st.st_atime, st.st_mtime))
     except OSError:
         pass
@@ -1778,6 +1790,7 @@ def mail_sync_state(root, cfg):
 
 
 def mail_ledger_append(root, row):
+    """Add a row to the mail ledger. -> whether it was written: for mail to anyone that row is the acknowledgement."""
     d = os.path.join(root, ".polyctl", "ledger")
     try:
         os.makedirs(d, exist_ok=True)
@@ -1786,7 +1799,8 @@ def mail_ledger_append(root, row):
         with open(os.path.join(d, "mail.jsonl"), "a", encoding=UTF8) as fh:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     except OSError:
-        pass
+        return False
+    return True
 
 
 def mail_log(root, limit=200):

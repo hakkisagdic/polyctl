@@ -217,6 +217,16 @@ def worktree_list(root):
     return out
 
 
+def review_runner_alive(state):
+    """Whether the process a running review names is still there, and still the one that took the review.
+
+    A runner that was killed leaves its pid to whatever starts next, and the review read as running from then on: it
+    kept its worktree and its place for good. Where either start is not known, the pid alone decides.
+    """
+    pid, start = state.get("pid"), state.get("pid_start")
+    return _pid_alive(pid) and (start in (None, 0, "") or _process_start(pid) in (None, start))
+
+
 def reviews_in_flight(root):
     """Submitted reviews in one checkout whose runner is alive or has only just started."""
     directory = os.path.join(root, ".polyctl", "reviews")
@@ -234,7 +244,7 @@ def reviews_in_flight(root):
         except (OSError, ValueError):
             continue
         if isinstance(state, dict) and state.get("state") == "running" and (
-                _pid_alive(state.get("pid")) if state.get("pid")
+                review_runner_alive(state) if state.get("pid")
                 else time.time() - float(state.get("submitted_at") or 0) < 60):
             flying.append(state.get("id") or name[:-5])
     return flying
