@@ -730,6 +730,17 @@ def cmd_mail(cfg, args):
         if raw_role and raw_role not in A.ROLES and raw_role != "person":
             print("POLYCTL_ROLE names no mail reader")
             return 1
+        filter_to = getattr(args, "mail_to", None)
+        target_role = A.normalise_mail_party(filter_to, cfg) if filter_to is not None else None
+        # A turn of the implementer or the reviewer reads its own inbox, as polyctl_inbox gives it and as `mail ack`
+        # lets it handle; `--to` handed it the bodies of another reader's. The architect, who runs the board, and a
+        # person or admin read any (FAB-851).
+        if args.action == "read" and raw_role in ("implementer", "reviewer") \
+                and target_role not in (None, raw_role, "anyone"):
+            print(f"refused: mail to the {target_role} is not the {raw_role}'s to read (POLYCTL_ROLE={raw_role}); "
+                  "`polyctl mail read` shows your own, and `polyctl mail list --to "
+                  f"{target_role}` what still waits there")
+            return 1
         for line in _mailbox_banner(cfg):
             print(line)
         # What a reader's own command lists is seen by that reader, not yet handled (#30, MSG-FIX-1).
@@ -738,9 +749,7 @@ def cmd_mail(cfg, args):
         shown = [f for f in A.mailbox(root, cfg["mailbox"]) if A.addressed_to(f, cfg, reader, root=root)]
         if not (reader in ("person", "admin") and A.agent_harness_refusal()):
             A.mail_seen(root, shown, reader)
-        filter_to = getattr(args, "mail_to", None)
         if filter_to is not None:
-            target_role = A.normalise_mail_party(filter_to, cfg)
             if target_role is None:
                 print(f"unknown mail recipient {filter_to!r}")
                 return 2

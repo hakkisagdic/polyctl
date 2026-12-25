@@ -751,3 +751,34 @@ def test_r1_ack_already_handled_checks_literal_id_addressee_and_consumption(proj
     monkeypatch.setenv("POLYCTL_ROLE", "admin")
     assert cli.main(["-C", root, "mail", "ack", admin_acked]) == 0
     assert "already handled" in capsys.readouterr().out
+
+
+# ── FAB-851: a role's own turn reads its own inbox ──
+
+def test_a_role_turn_reads_no_other_readers_mail_and_the_architect_and_a_person_read_any(project, monkeypatch, capsys):
+    cfg = _set_store(project, "deletion")
+    root = cfg["root"]
+    for recipient in ("architect", "implementer", "reviewer", "person", "anyone"):
+        assert cli.main(["-C", root, "mail", "send", "INFO", f"for-{recipient}", "--to", recipient,
+                         "--body", f"body for the {recipient}"]) == 0
+    capsys.readouterr()
+
+    def read(role, to, action="read"):
+        monkeypatch.setenv("POLYCTL_ROLE", role) if role else monkeypatch.delenv("POLYCTL_ROLE", raising=False)
+        code = cli.main(["-C", root, "mail", action, "--to", to])
+        return code, capsys.readouterr().out
+
+    for role in ("implementer", "reviewer"):
+        for other in ("architect", "implementer", "reviewer", "person"):
+            code, out = read(role, other)
+            if other == role:
+                assert code in (0, None) and f"body for the {other}" in out
+            else:
+                assert code == 1 and "body for" not in out
+                assert out.startswith(f"refused: mail to the {other} is not the {role}'s to read")
+        assert "body for the anyone" in read(role, role)[1] and read(role, "anyone")[0] in (0, None)
+        # Which messages still wait there is no message's body, and stays open.
+        assert "-to-architect-INFO-for-architect" in read(role, "architect", "list")[1]
+    for reader in ("architect", "admin", "person", None):
+        code, out = read(reader, "implementer")
+        assert code in (0, None) and "body for the implementer" in out
