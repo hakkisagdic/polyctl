@@ -4108,19 +4108,24 @@ def _coordination_dirs(cfg):
     ]
     out = []
     for value in values:
-        raw = str(value or "").replace("\\", "/")
-        while raw.startswith("./"):
-            raw = raw[2:]
-        normal = os.path.normpath(raw).replace("\\", "/")
-        # A coordination setting must never be able to exclude the repository
-        # root, escape it, or hide an absolute product path from authority.
-        if not normal or normal in (".", "..") or normal.startswith("../") \
-                or os.path.isabs(raw):
-            continue
-        prefix = normal.rstrip("/") + "/"
-        if prefix not in out:
+        prefix = _coordination_prefix(value)
+        if prefix is not None and prefix not in out:
             out.append(prefix)
     return tuple(out)
+
+
+def _coordination_prefix(value):
+    """The directory one coordination name stands for, ending in a slash, or None when it names none in the tree."""
+    raw = str(value or "").replace("\\", "/")
+    while raw.startswith("./"):
+        raw = raw[2:]
+    normal = os.path.normpath(raw).replace("\\", "/")
+    # A coordination setting must never be able to exclude the repository
+    # root, escape it, or hide an absolute product path from authority.
+    if not normal or normal in (".", "..") or normal.startswith("../") \
+            or os.path.isabs(raw):
+        return None
+    return normal.rstrip("/") + "/"
 
 
 def _is_coordination_path(path, cfg):

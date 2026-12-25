@@ -176,6 +176,27 @@ def test_remove_takes_exactly_this_projects_files_and_jobs_and_leaves_every_othe
     assert f"removed the `{keys[root]}` entry from ~/.polyctl/projects.json" in out and "phase 2/2 complete" in out
 
 
+def test_remove_takes_the_mailbox_the_project_configured_and_no_other(tmp_path, monkeypatch, capsys):
+    """FAB-5768: `agent-mail/` went whatever the mailbox was called, and the configured mailbox stayed."""
+    _home(tmp_path, monkeypatch)
+    _launchd(monkeypatch)
+    root = Path(_project(tmp_path / "work", "proj"))
+    (root / "agent-mail" / "product.txt").write_text("the project's own\n", encoding="utf-8")
+    (root / "post").mkdir()
+    (root / "post" / "note.md").write_text("a message\n", encoding="utf-8")
+    (root / ".polyctl" / "config.json").write_text(json.dumps({"mailbox": "post"}), encoding="utf-8")
+    cfg = A.load_config(str(root))
+
+    assert cli.cmd_remove(cfg, SimpleNamespace(yes=False, allow_shared_hooks=False)) == 0
+    listed = _plain(capsys).splitlines()
+    assert "   post/" in listed and "   agent-mail/" not in listed
+    assert "   left: agent-mail, since this project's mailbox is post" in listed
+    assert cli.cmd_remove(cfg, REMOVE) == 0
+
+    assert not (root / "post").exists() and not (root / ".polyctl").exists()
+    assert (root / "agent-mail" / "product.txt").read_text(encoding="utf-8") == "the project's own\n"
+
+
 def test_the_registry_loses_only_this_projects_row_under_its_lock_and_stays(tmp_path, monkeypatch):
     _home(tmp_path, monkeypatch)
     first, second = _project(tmp_path / "work", "api"), _project(tmp_path / "personal", "api")

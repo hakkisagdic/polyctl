@@ -407,13 +407,39 @@ def _archive_parts(tree, names):
     return parts
 
 
+def _holds_uncommitted(tree, name):
+    """Whether `name` in `tree` holds something no commit has, what git ignores included."""
+    return os.path.lexists(os.path.join(tree, name)) and bool(_git_output(
+        tree, "--literal-pathspecs", "status", "--porcelain", "--ignored", "--untracked-files=normal", "--", name).strip())
+
+
 def _changed_harness_dirs(tree):
     """The shipped harnesses' own directories in `tree` that hold something nobody committed.
 
-    The dirty check passes over them, so prune copies them; one as it was committed is on the branch (FAB-5768).
+    The dirty check passes over them, so prune copies them; one as it was committed is on the branch. A file git ignores,
+    such as `.claude/settings.local.json`, is in no commit either (FAB-5768).
     """
-    return [name.rstrip("/") for name in harness_dirs() if os.path.lexists(os.path.join(tree, name.rstrip("/")))
-            and _git_output(tree, "status", "--porcelain", "--untracked-files=normal", "--", name.rstrip("/")).strip()]
+    return [name.rstrip("/") for name in harness_dirs() if _holds_uncommitted(tree, name.rstrip("/"))]
+
+
+def _ignored_and_lost(tree, kept):
+    """The names, never the contents, of what git ignores in `tree` and none of the paths `kept` holds, files first.
+
+    It holds no worktree back, and it is in no commit and no archive: an `.env` went with nobody told (FAB-5768).
+    """
+    listed = os.fsdecode(_git_output(tree, "status", "--porcelain", "-z", "--ignored", "--untracked-files=normal"))
+    names = [entry[3:] for entry in listed.split("\0") if entry.startswith("!! ")]
+    return sorted((name for name in names if not any(
+        name.rstrip("/") == part or name.startswith(part + "/") for part in kept)), key=lambda name: name.endswith("/"))
+
+
+def _worktree_tips(root, fact):
+    """(the commit checked out in the worktree, whether no branch has it, its branch's tip) as git reads them now."""
+    path, branch = fact["path"], fact.get("branch")
+    here = os.path.isdir(path)
+    head = git_text(path, "rev-parse", "--verify", "--quiet", "HEAD") if here else fact.get("head")
+    detached = not git_text(path, "symbolic-ref", "--quiet", "HEAD") if here else not branch
+    return head, detached, git_text(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") if branch else None
 
 
 def _skip_specials(folder, names):
@@ -428,8 +454,10 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
 
     The `.polyctl/` state, review artefacts, the mailbox and what a harness's own directory holds
     uncommitted go to ~/.polyctl/archive/<project>/, and the branch tip stays reachable as refs/polyctl/archive/<branch>-<stamp>, so what the
-    worktree held can still be read after it is gone. A mailbox or reviews name that is absolute or
-    leaves the worktree is not copied, and the copy finishes before the worktree is removed.
+    worktree held can still be read after it is gone. A commit on no branch stays as
+    refs/polyctl/archive/detached/<commit>-<stamp>. A mailbox or reviews name that is absolute or
+    leaves the worktree is not copied, and the copy finishes before the worktree is removed. Both tips are read again
+    right before that: a commit made meanwhile was deleted with the branch, reachable from nothing (FAB-5768).
     """
     import shutil
 
@@ -441,6 +469,13 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
     # Refuse unsafe administration before a status failure can mask it (PRUNE-LINKS).
     if apply:
         _check_worktree_cleanup(root)
+
+    tips = _worktree_tips(root, fact)
+    if apply and fact["branch"] and tips[2] != fact["head"]:
+        raise RuntimeError(f"the branch {fact['branch']} moved since polyctl read it; keep the worktree and look again")
+
+    if apply and os.path.isdir(fact["path"]) and tips[1] and not tips[0]:
+        raise RuntimeError("the commit checked out cannot be read; keep the worktree and inspect it")
 
     # Facts shown earlier are no permission to discard changes made since (TRIAGE-3-MEDIUM).
     if apply and os.path.isdir(fact["path"]):
@@ -462,11 +497,17 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
         if part is not None:
             names.append(part)
             continue
+        # `a/../rev2` is no name to copy by, and the dirty check reads it as `rev2` and passes over it (FAB-5768).
+        passed = (_coordination_prefix(name) or "").rstrip("/")
+        if passed and passed not in names and os.path.isdir(fact["path"]) and _holds_uncommitted(fact["path"], passed):
+            raise RuntimeError(f"{passed} holds files no commit has, and it is not archived under the name configured: "
+                               f"{why}; write {what} as {passed} in .polyctl/config.json, then retry")
         shown = name if isinstance(name, str) and name and name == " ".join(name.split()) else f"the configured {what}"
         refused.append(f"archive nothing for {what} {shown}: {why}")
     harness = _changed_harness_dirs(fact["path"]) if os.path.isdir(fact["path"]) else []
     names += harness
-    for part in _archive_parts(fact["path"], names):
+    parts = _archive_parts(fact["path"], names)
+    for part in parts:
         source, kept = os.path.join(fact["path"], part), os.path.join(archive, part)
         # A harness directory that is a link leads to a person's own, with its logins and its transcripts: the archive
         # keeps the link, not what it leads to (FAB-5768).
@@ -478,6 +519,16 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
             os.makedirs(os.path.dirname(kept), exist_ok=True)
             shutil.copy2(source, kept, follow_symlinks=False)
     steps += refused
+    lost = _ignored_and_lost(fact["path"], parts + list((lane or {}).get("prepared") or [])) \
+        if os.path.isdir(fact["path"]) else []
+    if lost:
+        steps.append("delete what git ignores, archived nowhere: " + ", ".join(shown_text(name) for name in lost[:10])
+                     + (f" and {len(lost) - 10} more" if len(lost) > 10 else ""))
+    head, detached, _ = tips
+    if detached and head:
+        steps.append(f"keep the detached commit {head[:12]} at refs/polyctl/archive/detached/{head[:12]}-{stamp}")
+        if apply:
+            _git_output(root, "update-ref", f"refs/polyctl/archive/detached/{head[:12]}-{stamp}", head)
     if fact["branch"]:
         steps.append(f"keep {fact['branch']} at refs/polyctl/archive/{fact['branch']}-{stamp}")
         if apply:
@@ -486,6 +537,9 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
     if apply and os.path.isdir(fact["path"]):
         if changes():
             raise RuntimeError("uncommitted product changes appeared while archiving; keep the worktree and save them")
+        # Last, so that as little as can be stands between this look and the removal (FAB-5768).
+        if _worktree_tips(root, fact) != tips:
+            raise RuntimeError("a commit was made or checked out while archiving; keep the worktree and look again")
         _git_worktree_cleanup(root, "remove", "--force", fact["path"])
     # Before the branch: git will not delete a branch a worktree it lists holds, and a worktree whose
     # directory someone deleted stays listed until a prune, so its branch could never go (LANE-START).
@@ -495,6 +549,8 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
     if fact["branch"]:
         steps.append(f"delete the branch {fact['branch']}")
         if apply:
+            if _worktree_tips(root, fact)[2] != fact["head"]:
+                raise RuntimeError(f"the branch {fact['branch']} moved while its worktree was removed; the branch stays")
             _git_output(root, "branch", "-D", fact["branch"])
     return steps
 

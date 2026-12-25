@@ -240,9 +240,13 @@ nobody committed, a review in flight, or the command that is asking. The mailbox
 under the name the project configured (`mailbox`) and no other: where that is not `agent-mail`,
 uncommitted files in an `agent-mail/` are changes that keep the worktree. Retiring one copies
 its `.polyctl/` state, review artefacts, the mailbox and a harness's own directory, such as
-`.claude/`, that holds uncommitted files to `~/.polyctl/archive/<project>/`, keeps its branch tip
-reachable as `refs/polyctl/archive/<branch>-<stamp>`, removes the worktree and the branch, and
-runs `git worktree prune` so no administrative file is left behind. `polyctl doctor` names the
+`.claude/`, that holds uncommitted files, ones git ignores among them, to `~/.polyctl/archive/<project>/`,
+keeps its branch tip reachable as `refs/polyctl/archive/<branch>-<stamp>`, and a commit checked out on no
+branch as `refs/polyctl/archive/detached/<commit>-<stamp>`, removes the worktree and the branch, and
+runs `git worktree prune` so no administrative file is left behind. Anything else git ignores, such as an
+`.env`, is deleted with the worktree and archived nowhere: both the dry run and the removal name it, and never print
+what it holds. A commit made after polyctl read the worktree keeps it, and so does a `reviews` or `mailbox` name
+such as `a/../notes`, which polyctl does not copy by, while that folder holds uncommitted files. `polyctl doctor` names the
 worktrees that may go, with their size on disk. A lane's worktree is listed there too, and
 kept: a lane starts at its base, so it reads as merged the moment it starts. `polyctl lane remove`
 retires a lane, knowing the links and the file polyctl put in it.

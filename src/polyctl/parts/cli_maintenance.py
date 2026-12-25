@@ -803,7 +803,9 @@ def cmd_remove(cfg, args):
     # now: the adapters that declare the files may be the project's own, in the .polyctl/ this removes
     # (UPDATE-UNINSTALL-2).
     mcp_entries, mcp_unread = _mcp_entries(root)
-    plan = [PROJECT_MARKER, ".polyctl/", "agent-mail/", cfg.get("reviews", "semantic-review") + "/"] + harness_files
+    # Under another name the mailbox is polyctl's and an `agent-mail/` is the project's own, which went with it (FAB-5768).
+    mailbox = str(cfg.get("mailbox", "agent-mail"))
+    plan = [PROJECT_MARKER, ".polyctl/", mailbox + "/", cfg.get("reviews", "semantic-review") + "/"] + harness_files
     print(f"{C['b']}polyctl remove{C['reset']} would delete from {root}:")
     for rel in plan:
         words = _plan_words(rel)
@@ -842,6 +844,9 @@ def cmd_remove(cfg, args):
           + (f"what polyctl archived in {_home_relative(archive)}/, " if owned and os.path.isdir(archive) else "")
           + f"other projects' and the machine's files in ~/.polyctl, "
           f"{' / '.join(skillkit.rule_file_names(root))} text (paste-in was yours){C['reset']}")
+    if not any((_plan_words(rel) or [""])[0] == "agent-mail" for rel in plan) \
+            and os.path.lexists(os.path.join(root, "agent-mail")):
+        print(f"   {C['dim']}left: agent-mail, since this project's mailbox is {A.shown_text(mailbox)}{C['reset']}")
     # What only a layer an agent can write names as polyctl's is named and left (REMOVE-SHIPPED).
     for rel in skillkit.layer_polyctl_files(root):
         if os.path.lexists(os.path.join(root, rel)):
