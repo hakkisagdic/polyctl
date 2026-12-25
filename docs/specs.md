@@ -5,20 +5,24 @@ running tests or fetching sources. It prints PASS, FAIL or WARN and names each g
 Feature and enterprise findings exit 1; bugfix and poc findings warn and exit 0.
 An unknown or duplicate board id exits 2. An unknown work type fails closed.
 
-Declare the work type and, optionally, the spec path on the board row:
+The work type is the board row's `type:`, the field `polyctl slice add` and
+`polyctl slice edit` write and the gates read ([slices.md](slices.md#work-types)). The
+spec path is optional:
 
 ```text
-- [STORE-1] preserve rows on retry · work-type: feature · spec: docs/specs/STORE-1.md
+- [STORE-1] preserve rows on retry · type: feature · spec: docs/specs/STORE-1.md
 ```
 
 The four work types are `feature`, `enterprise`, `bugfix` and `poc`. The default spec
 path is `docs/specs/<slice>.md`; an explicit `spec:` path must stay inside the project,
 including through symlinks. A spec must be a regular UTF-8 file of at most 1 MiB.
-An explicit check with no work type uses feature requirements.
+An explicit check with no work type uses feature requirements. A row that carries the
+older `work-type:` in place of `type:` is checked as that type; one that carries both with
+different types is refused, whichever types they are.
 
 Before a prospective review starts, both `polyctl review` and `polyctl review submit`
-run the same check for a row carrying `work-type:` or `spec:`. A feature or enterprise
-failure starts no reviewer. Legacy rows with neither field keep their existing
+run the same check for a row carrying `type:`, `work-type:` or `spec:`. A feature or enterprise
+failure starts no reviewer. Rows with none of these fields keep their existing
 acceptance-boundary behavior. Submitted reviews check at submission; the background
 runner does not check the next running slice. Retrospective reviews keep their landed
 boundary. This is a spec readiness check, not a persisted commit grant or a replacement
@@ -74,10 +78,18 @@ Clients might retry concurrently.
 
 ## Requirements per work type
 
-The project configuration accepts `work_types`, keyed by work type, with a
-`required_sections` list in each entry. For example, an enterprise entry can require
+The `work_types` table in `.polyctl/config.json` is the one that weighs the gates
+([slices.md](slices.md#work-types)); each entry also takes a `required_sections` list,
+beside its other fields or alone:
+
+```json
+{"work_types": {"enterprise": {"required_sections": ["problem", "acceptance criteria", "tests", "rollout"]}}}
+```
+
+For example, an enterprise entry can require
 the five default headings plus `rollout`; a poc entry can require only `problem`,
 `acceptance criteria` and `tests`. Omitted entries use all five defaults. An empty
 list removes heading requirements; acceptance criteria still need test traces and
-external claims still need sources. Invalid configuration is reported, never silently
-replaced with weaker requirements.
+external claims still need sources. Invalid configuration, an unknown field included, is
+reported by this check and refused by verification, review and `commit-ok` alike, never
+silently replaced with weaker requirements.

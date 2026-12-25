@@ -4,9 +4,10 @@ import re
 import stat
 from urllib.parse import urlsplit
 
+from . import lib as A
+
 UTF8 = "utf-8"
 REQUIRED_SECTIONS = ("problem", "acceptance criteria", "out of scope", "tests", "risks")
-WORK_TYPES = ("feature", "enterprise", "bugfix", "poc")
 MAX_SPEC_BYTES = 1048576
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 ITEM = re.compile(r"^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)(.*)")
@@ -121,23 +122,19 @@ def _read(root, path):
 def check(cfg, item):
     """Read the declared spec and work-type requirements without writes or network (AIDLC-2)."""
     notes = item.get("notes") or {}
-    kind = notes.get("work-type", "feature")
+    kind = notes.get("type", notes.get("work-type", "feature"))
     result = {"slice": item["id"], "work_type": kind, "findings": [], "blocked": False}
     try:
-        if kind not in WORK_TYPES:
-            raise ValueError("unknown work-type; choose feature, enterprise, bugfix or poc")
+        A.slice_work_type(item)
+    except ValueError as exc:
+        # Two types on one row: no type says whether the findings only warn (FAB-5266).
+        return dict(result, findings=[f"cannot check spec: {exc}"], blocked=True)
+    try:
         if cfg.get("_config_problem"):
             raise ValueError("project configuration cannot be read: " + str(cfg["_config_problem"]))
-        types = cfg.get("work_types", {})
-        if not isinstance(types, dict):
-            raise ValueError("work_types must be an object keyed by work type")
-        policy = types.get(kind, {})
-        if not isinstance(policy, dict):
-            raise ValueError(f"work_types.{kind} must be an object")
-        required = policy.get("required_sections", REQUIRED_SECTIONS)
-        if not isinstance(required, (list, tuple)) or any(not isinstance(name, str) or not name.strip()
-                                                        for name in required):
-            raise ValueError(f"work_types.{kind}.required_sections must be a list of section names")
+        # The one reading of `work_types`, shared with verify, review and commit-ok (FAB-5266).
+        A.work_type_profile(cfg, {"notes": {"type": kind}})
+        required = cfg.get("work_types", {}).get(kind, {}).get("required_sections", REQUIRED_SECTIONS)
         path = notes.get("spec")
         if not path:
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", item["id"]):

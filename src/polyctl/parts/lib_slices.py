@@ -1879,12 +1879,31 @@ WORK_TYPE_PROFILES = {
 }
 
 
+def slice_work_type(item):
+    """The work type a board row declares: `type:`, or the `work-type:` rows carried before the two were one field.
+
+    A row naming two different types is refused: whichever were taken could be the lighter one (FAB-5266).
+    """
+    notes = (item or {}).get("notes") or {}
+    kind = notes.get("type", notes.get("work-type", "feature"))
+    if notes.get("work-type", kind) != kind:
+        raise ValueError(f"the board row of {item.get('id')} has type: {kind} and work-type: {notes['work-type']}; "
+                         "keep the right one as type: and remove work-type:")
+    return kind
+
+
 def work_type_profile(cfg, item=None):
     """Resolve a slice's weight independently of lite/full enforcement.
 
     Missing rows keep feature's existing behaviour. Unknown or weakened profiles fail
     closed: a misspelled type must never become a way around review (AIDLC-1).
+
+    `required_sections` shares the table and is checked with it, but weighs no gate: the profile leaves it out, so
+    evidence recorded under the same weight still matches (FAB-5266).
     """
+    slice_work_type(item)
+    # A row with the old `work-type:` alone was weighed as feature and still is: read as the type here, bugfix would
+    # lighten its review on an upgrade. `slice edit --type` gives the row its weight (FAB-5266).
     kind = ((item or {}).get("notes") or {}).get("type", "feature")
     table = cfg.get("work_types", {})
     if kind not in WORK_TYPE_PROFILES or not isinstance(table, dict):
@@ -1893,9 +1912,13 @@ def work_type_profile(cfg, item=None):
         raise ValueError("unknown work_types entry; use bugfix, poc, feature or enterprise")
     default = WORK_TYPE_PROFILES[kind]
     override = table.get(kind, {})
-    if not isinstance(override, dict) or set(override) - set(default):
+    if not isinstance(override, dict) or set(override) - set(default) - {"required_sections"}:
         raise ValueError(f"invalid work_types.{kind}; use the fields documented in docs/slices.md")
     weight = dict(default, **override)
+    sections = weight.pop("required_sections", ())
+    if not isinstance(sections, (list, tuple)) or any(not isinstance(name, str) or not name.strip()
+                                                      for name in sections):
+        raise ValueError(f"work_types.{kind}.required_sections must be a list of section names")
     if (not isinstance(weight["verify"], str) or not weight["verify"].strip()
             or weight["review"] not in ("diff", "full")
             or type(weight["size"]) is not bool or type(weight["spec"]) is not bool

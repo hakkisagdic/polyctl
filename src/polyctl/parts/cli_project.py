@@ -1495,8 +1495,12 @@ def cmd_spec(cfg, args):
 
 
 def _review_spec_check(cfg, item):
-    """Legacy untyped slices keep their existing boundary contract (AIDLC-2)."""
-    if not item or not any(key in (item.get("notes") or {}) for key in ("work-type", "spec")):
+    """Legacy untyped slices keep their existing boundary contract (AIDLC-2).
+
+    `type:` is the field `slice add` writes; only `work-type:` was read here, so a slice it added reached review with
+    its spec unread (FAB-5266).
+    """
+    if not item or not any(key in (item.get("notes") or {}) for key in ("type", "work-type", "spec")):
         return 0
     return _show_spec_check(specs.check(cfg, item))
 
@@ -1919,7 +1923,7 @@ def _slice_edit(cfg, args, edit):
         A.recorded_opt_in(cfg["root"], A.slice_type_setting(item["id"]))
     except Exception as exc:
         return _slice_unreadable(f"{type(exc).__name__}: {' '.join(str(exc).split())}")
-    edit.move(item["id"], state, {"type": args.type})
+    edit.move(item["id"], state, {"type": args.type, "work-type": None})      # one field (FAB-5266)
     edit.write()
     try:
         A.record_opt_in(cfg["root"], A.slice_type_setting(item["id"]), args.type, role or "polyctl")

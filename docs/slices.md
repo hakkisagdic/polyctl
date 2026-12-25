@@ -9,7 +9,14 @@ unit everything else is counted against: rounds, cost, decisions, commits.
 
 A slice carries a work type in its board row, as `type: bugfix`, `type: poc`,
 `type: feature` or `type: enterprise`. A row without one is **feature**. The board
-shows the type, including that default.
+shows the type, including that default. It is the one field for the type: the gates below
+and the [spec check](specs.md) before a review both read it.
+
+Rows written for the spec check before it read `type:` carry `work-type:` instead. Such a
+row still has its spec checked as that type, and its gates stay feature's, as they were,
+until the row says `type:`. `polyctl slice edit <id> --type <type>` writes `type:` and
+drops `work-type:`. A row that carries both with different types is refused by verification,
+review, `commit-ok` and `spec check` until one is left.
 
 ```bash
 polyctl slice add B8 "repair admission" --acceptance "duplicate claims are refused" --type bugfix
@@ -31,7 +38,7 @@ full keeps the existing commit checks, including cross-family review and
 `commit-ok` for every slice type (including `poc`). Explicit verification and
 review use the type's weight in either mode. These are the defaults:
 
-| Type | Verification profile | Review | Size | Spec | Reviewer families |
+| Type | Verification profile | Review | Size | Spec gate | Reviewer families |
 |---|---|---|---|---|---|
 | bugfix | quick | the staged diff and boundary, without surrounding source, a candidate checkout or section/lens passes | off | off | 1 |
 | poc | quick | existing full review | off | off | 1 |
@@ -44,8 +51,8 @@ apply. `bugfix`, `poc` and `feature` preserve the existing review feature switch
 and recorded waiver rules; `enterprise` requires both model families and its
 passing spec gate even when review was switched off or a review waiver exists.
 
-The optional `work_types` table in `.polyctl/config.json` overrides these defaults;
-missing rows and fields inherit them:
+The optional `work_types` table in `.polyctl/config.json` overrides these defaults, for the
+gates and for the spec check alike; missing rows and fields inherit them:
 
 ```json
 {
@@ -53,15 +60,19 @@ missing rows and fields inherit them:
     "bugfix": {"verify": "quick", "review": "diff", "size": false, "spec": false, "reviewer_families": 1},
     "poc": {"verify": "quick", "review": "full", "size": false, "spec": false, "reviewer_families": 1},
     "feature": {"verify": "default", "review": "full", "size": true, "spec": false, "reviewer_families": 1},
-    "enterprise": {"verify": "full", "review": "full", "size": true, "spec": true, "reviewer_families": 2}
+    "enterprise": {"verify": "full", "review": "full", "size": true, "spec": true, "reviewer_families": 2,
+                   "required_sections": ["problem", "acceptance criteria", "out of scope", "tests", "risks", "rollout"]}
   }
 }
 ```
 
-`verify` names a profile in `.polyctl/gates.json`; `default` retains the existing
+`required_sections` lists the headings the type's spec must have
+([specs.md](specs.md#requirements-per-work-type)); without it the five defaults apply. It
+changes no gate, so evidence recorded before it was set still counts. The other five fields
+are the table above. `verify` names a profile in `.polyctl/gates.json`; `default` retains the existing
 profile selection. A named profile is required exactly, including when `-p` is
-supplied. Other fields can increase weight, but cannot remove a type's minimum
-gates. Unknown types, invalid values and mixed running types refuse with a repair
+supplied. `review`, `size`, `spec` and `reviewer_families` can increase weight, but cannot
+remove a type's minimum gates. Unknown types and fields, invalid values and mixed running types refuse with a repair
 message rather than choosing a lighter profile.
 
 Enterprise selects two distinct eligible model families from the existing
@@ -71,11 +82,16 @@ An unavailable or invalid second answer grants no new approval. A person's
 review cannot stand in for two model families. Non-default work profiles currently
 use configured reviewers rather than collected stand-in answers.
 
-The AIDLC-2 integration point is a gate named `spec` in the selected verification
-profile. It must run and pass; no spec implementation is supplied by AIDLC-1.
-Until the project declares that gate, enterprise verification refuses before
-running commands. This requirement also applies when another type enables
-`spec`.
+A row with a `type:` has its spec checked before a review starts, as
+`polyctl spec check <slice>` does: findings stop a feature or enterprise review and warn
+for bugfix and poc ([specs.md](specs.md)). `slice add` always writes `type:`, so a slice it
+added needs a spec before review; a row without a type, as `board add` writes it, needs none
+unless it names one with `spec:`.
+
+The `spec` field is a second, separate requirement: a gate named `spec` in the selected
+verification profile, which must run and pass. polyctl declares none, so the project names
+its command in `.polyctl/gates.json`; until it does, enterprise verification refuses before
+running commands. This requirement also applies when another type enables `spec`.
 
 ## An acceptance boundary is mandatory
 
