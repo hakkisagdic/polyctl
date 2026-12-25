@@ -98,6 +98,32 @@ polyctl's client waits ten minutes for the answer, and `review_timeout` (900 sec
 give the job's `timeout-minutes` room for both and for the install. A repository that keeps an
 `.polyctl/config.json` has its own `review_timeout` and `review.context_bytes` read from there.
 
+## Secret scan reports
+
+`polyctl security-scan --sarif <file>` writes what the scan finds as SARIF 2.1.0, the format GitHub code scanning
+reads. In CI nothing is staged, so name what to scan: `--paths .` reads the whole checkout, not only the pull
+request's change. A finding ends the step with exit 1 and the file is there all the same, so the upload runs after
+a failure too, wherever there is a file: a scan that failed itself writes none.
+
+```yaml
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install polyctl
+      - run: polyctl security-scan --paths . --sarif polyctl.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && hashFiles('polyctl.sarif') != '' }}
+        with:
+          sarif_file: polyctl.sarif
+```
+
+The file holds the masked match and a fingerprint, never the text that matched, and a file's path has
+`REDACTED` where it reads as a secret itself. The fingerprint is a plain SHA-256, cut short, of the place and the match,
+without the match for an identity number; set `POLYCTL_SECURITY_SALT` from a secret to have it keyed. `--sarif`
+is in polyctl releases after 0.8.2.
+
 ## `polyctl ci review`
 
 The action is three commands, and any CI can run them:

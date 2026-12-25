@@ -33,6 +33,7 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 ### New commands
 
 - `polyctl reviewer close <reviewer> --why "…" [--until YYYY-MM-DD]` closes one reviewer to a project's reviews, `polyctl reviewer` shows which are closed, and a person opens one with `polyctl reviewer open <reviewer> --by <name>`. A review that comes to a closed reviewer stops there with exit 3 and no verdict, naming it, the reason, the date and why the ones before it gave no review; neither it nor one after it is called, where a review used to go on to the next reviewer by itself, and one the review would have skipped for its family stops it all the same. The end date is closed whole on this machine's clock and the reviewer then opens by itself; a mark that cannot be read counts as closed. `polyctl doctor` and the reviewer probe show a closed reviewer and do not call it. The reviewer settings a person accepted are unchanged, no new `polyctl harness seen` is asked, and with none closed reviews run as before ([roles](docs/roles.md#a-reviewer-that-is-closed)) (FAB-4944).
+- `polyctl security-scan --sarif PATH` also writes the findings as SARIF 2.1.0, for GitHub code scanning and other readers of it ([in CI](docs/github-action.md#secret-scan-reports)). The file holds the masked match and the fingerprint, never the matched text, and a file's path that reads as a secret is redacted in it. A scan that ends in `ERROR` writes none, and a file that cannot be written is exit 1; the other output and exits are as before (FAB-1159).
 
 ### Fixes
 

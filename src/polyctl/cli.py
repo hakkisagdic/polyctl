@@ -976,6 +976,7 @@ def build_parser(root=None, prog=None):
     sc = sub.add_parser("security-scan", help="deterministic pre-commit secret, credential and policy scanner")
     sc.add_argument("--paths", nargs="*", help="scan specific relative paths instead of the staged git index")
     sc.add_argument("--json", action="store_true", help="print output as JSON")
+    sc.add_argument("--sarif", metavar="PATH", help="also write the findings, masked, to PATH as SARIF 2.1.0")
     sc.set_defaults(fn=cmd_security_scan)
     cmp = sub.add_parser("compliance", help="enterprise compliance and audit evidence bundle export and verification (SOC 2, ISO/IEC 42001, KVKK)")
     cmp.add_argument("action", nargs="?", default="status", choices=["status", "export", "verify"])
