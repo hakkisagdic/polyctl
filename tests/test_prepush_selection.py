@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".githooks", "changed_tests.py")
 HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".githooks", "pre-push")
 ZERO = "0" * 40
@@ -216,3 +218,109 @@ def test_the_hook_does_not_use_the_main_checkouts_venv_from_a_worktree(tmp_path)
     assert not marker.exists(), "the hook used the main checkout's .venv from a worktree"
     assert result.returncode != 0
     assert "pytest" in result.stdout + result.stderr
+
+
+# ---- the program `hooks.privateScan` names runs before anything else (FAB-2068) -----------------------------------
+
+ARGUMENTS = ["origin", "https://example.invalid/a repo.git"]
+
+
+def _scan(tmp_path, root, status=0, reads=True):
+    """A fake scan that writes down what it was given, configured in `root`."""
+    log, program = tmp_path / "scan.log", tmp_path / "scan dir" / "scan"
+    program.parent.mkdir()
+    program.write_text(f"#!/bin/sh\n{{ printf '<%s>\\n' \"$@\"; {'cat' if reads else ':'}; }} > '{log}'\n"
+                       f"echo scan >> '{tmp_path / 'python-calls.log'}'\nexit {status}\n", encoding="utf-8")
+    program.chmod(0o755)
+    _git(root, "config", "hooks.privateScan", str(program))
+    return log, program
+
+
+def _push(root, fake_bin, refs):
+    env = dict(os.environ, PATH=os.pathsep.join([str(fake_bin), os.environ.get("PATH", "")]))
+    done = subprocess.run(["sh", ".githooks/pre-push", *ARGUMENTS], check=False, cwd=str(root),
+                          input=refs.encode("utf-8"), capture_output=True, env=env)
+    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+
+
+@pytest.mark.parametrize("ending", ["\n", "", "\n\n"])
+def test_the_private_scan_gets_the_arguments_and_the_bytes_git_gave_and_runs_first(tmp_path, ending):
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+    log, _ = _scan(tmp_path, root)
+    refs = (f"refs/heads/main {'a' * 40} refs/heads/main {base}\n"
+            f"refs/heads/other {'b' * 40} refs/heads/other {base}{ending}")
+
+    code, output = _push(root, fake_bin, refs)
+
+    assert code == 0, output
+    given = "".join(f"<{argument}>\n" for argument in ARGUMENTS)
+    assert log.read_bytes().decode("utf-8") == given + refs
+    ran = calls.read_text(encoding="utf-8").splitlines()
+    assert ran[0] == "scan" and ran.count("scan") == 1
+    assert any("-m pytest" in line for line in ran[1:])
+
+
+@pytest.mark.parametrize("reads", [True, False])
+def test_a_push_the_private_scan_refuses_stops_before_any_test(tmp_path, reads):
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+    _scan(tmp_path, root, status=3, reads=reads)
+
+    code, output = _push(root, fake_bin, f"refs/heads/main {'a' * 40} refs/heads/main {base}\n")
+
+    assert code == 1
+    assert output == "pre-push: the program hooks.privateScan names refused; push refused\n"
+    assert calls.read_text(encoding="utf-8") == "scan\n"
+
+
+def test_the_private_scan_also_sees_a_push_that_only_deletes(tmp_path):
+    """Whether a ref may be deleted is for the scan to say; the hook alone lets every deletion go."""
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+    refs = f"(delete) {ZERO} refs/heads/main {base}\n"
+    log, _ = _scan(tmp_path, root, status=1)
+
+    assert _push(root, fake_bin, refs)[0] == 1
+    assert log.read_text(encoding="utf-8").endswith(refs)
+
+    _git(root, "config", "--unset", "hooks.privateScan")
+    assert _push(root, fake_bin, refs) == (0, "pre-push: only deletions, no tests to run\n")
+
+
+@pytest.mark.parametrize("broken", ["missing", "not executable", "a directory", "empty"])
+def test_a_private_scan_that_cannot_run_refuses_the_push(tmp_path, broken):
+    root, base, fake_bin, calls = _hook_repo(tmp_path)
+    _, program = _scan(tmp_path, root)
+    if broken == "missing":
+        program.unlink()
+    elif broken == "not executable":
+        if os.name == "nt":
+            pytest.skip("Windows keeps no executable bit")
+        program.chmod(0o644)
+    else:
+        _git(root, "config", "hooks.privateScan", str(program.parent) if broken == "a directory" else "")
+
+    code, output = _push(root, fake_bin, f"refs/heads/main {'a' * 40} refs/heads/main {base}\n")
+
+    assert code == 1
+    assert output.startswith("pre-push: hooks.privateScan names no program that can run") and output.count("\n") == 1
+    assert output.endswith("; push refused\n") and not calls.exists()
+
+
+def test_git_itself_stops_the_push_the_private_scan_refuses(tmp_path):
+    root, _, fake_bin, _ = _hook_repo(tmp_path)
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(root, "config", "core.hooksPath", ".githooks")
+    log, program = _scan(tmp_path, root, status=1)
+    env = dict(os.environ, PATH=os.pathsep.join([str(fake_bin), os.environ.get("PATH", "")]))
+
+    def push():
+        return subprocess.run(["git", "push", "-q", str(remote), "HEAD:refs/heads/main"], cwd=str(root),
+                              capture_output=True, text=True, env=env, check=False)
+
+    assert push().returncode != 0 and _git(remote, "for-each-ref") == ""
+    assert f"<{remote}>" in log.read_text(encoding="utf-8")
+
+    program.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    done = push()
+    assert done.returncode == 0, done.stderr
+    assert _git(remote, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
