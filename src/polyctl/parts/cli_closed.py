@@ -197,8 +197,12 @@ def _closed_until(text):
         raise ValueError(f"--until {text!r} is not a day written YYYY-MM-DD, such as 2027-01-31")
     try:
         day = date.fromisoformat(text)
-        opens = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone()
-    except (ValueError, OverflowError, OSError):
+        midnight = datetime.combine(day + timedelta(days=1), datetime.min.time())
+        # Where the clocks skip that midnight, Python 3.9 reads it as an hour before, still on the closed day: the first
+        # quarter of an hour that is on the next day is when it ends.
+        opens = next(at for at in ((midnight + timedelta(minutes=15 * step)).astimezone() for step in range(97))
+                     if at.date() > day)
+    except (ValueError, OverflowError, OSError, StopIteration):
         raise ValueError(f"--until {text} is no day this machine's calendar has") from None
     if opens.timestamp() <= time.time():
         raise ValueError(f"--until {text} has passed: the reviewer would be open")
