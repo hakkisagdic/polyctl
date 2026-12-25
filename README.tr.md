@@ -49,7 +49,7 @@ Sonra, ajanının stage ettiği her değişiklik için:
 ```bash
 polyctl status                            # ajanların ne yapıyor, ne seni bekliyor
 polyctl verify                            # gate'lerin, stage edilmiş adayda
-polyctl review                            # başka aileden bir model tam o adayı gözden geçirir
+polyctl review --author <aile>            # yazanınkinden başka aileden bir model tam o adayı gözden geçirir
 polyctl commit-ok                         # inebilir mi? kanıttan karar, reddin sebebiyle
 polyctl commit -m "feat: ne değişti"      # commit et; trailer'larıyla o kanıta bağlı
 ```

@@ -773,6 +773,7 @@ GATE_LEDGERS = (
     ("reviews", ".polyctl/ledger/reviews.jsonl", "polyctl-review-row-v1", False, "no review counts"),
     ("decisions", ".polyctl/ledger/decisions.jsonl", "polyctl-decision-row-v1", True, "no decision counts"),
     ("plans", ".polyctl/ledger/plans.jsonl", "polyctl-plan-row-v1", True, "no plan baseline counts"),
+    ("authors", ".polyctl/ledger/authors.jsonl", "polyctl-author-row-v1", False, "no statement of an author counts"),
 )
 GATE_CHAINS = frozenset(chain for _, _, chain, _, _ in GATE_LEDGERS)
 GATE_LEDGER_FILES = frozenset(os.path.basename(rel) for _, rel, _, _, _ in GATE_LEDGERS)

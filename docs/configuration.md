@@ -64,6 +64,8 @@ project is not this key: its directory is `root` on an entry of `secondary`.
 | `review.context_bytes` | `100000` | project | bytes of commit-message claims and read-only context a review prompt may carry beside its diff, where no reviewer route holds it to one argument |
 | `review.transport` | `spawn` | project | spawn: each reviewer route runs as its command; acp: a route whose adapter's ACP command was measured to hold a reviewer to reads answers through ACP, and any other is spawned with a line saying why; a change is the reviewer's, held until a person accepts it with `polyctl harness seen` ([adapters.md](adapters.md#what-a-harness-says-it-supports-asked-in-acp)) |
 | `review.same_family` | `refused` | project | refused: a reviewer of the implementer's model family is refused; labeled: another model of that family may review, labeled weaker independence, once a person opts in with --by, on the record |
+| `review.unstated_author` | `warn` | project | warn: a candidate with no stated author is reviewed and granted, and every surface says that its reviewer's independence is not established; refuse: it is neither, until `polyctl review --author` names who wrote it; changed with --by, on the record. The release after the one that adds it changes the default to `refuse` ([roles.md](roles.md#who-wrote-the-candidate)) |
+| `review.author_families` | `none` | project | model families `polyctl review --author` may name besides those the adapters, roles and capability matrix declare; none: no other |
 | `mode` | `full` | project | full: independent review, commit hooks and grant-checked `polyctl commit` enforced; lite: basic setup without enforcement (`enforcement: off - lite` — no reviewer probe, no commit hooks, `polyctl commit` refused), once a person opts in with --by, on the record ([safety.md](safety.md)) |
 | `hunter.every_hours` | `24` | project | hours between bug hunts the watchdog starts, when the hunter feature is on |
 | `hunter.files_per_run` | `8` | project | tracked files one hunt reads, going round the tree run by run |
@@ -216,6 +218,12 @@ polyctl appended on this machine, as its checkpoint store shows: a row written i
 is nobody's, and polyctl appends nothing after one. What each value
 means is in [review tiers](roles.md#review-tiers); `polyctl init --review-tier same-family --by <name>`
 opts a new project in.
+
+`review.unstated_author` is recorded in the same way, and only loosening it waits for the record:
+`refuse` is in force as soon as the file reads it, it stays in force after the file is edited until a person
+records `polyctl config set review.unstated_author warn --by <name>`, and once the default is `refuse` a `warn`
+no person recorded is not in force. A value it does not take, such as `Refuse` or `true`, counts as `refuse`, and
+`polyctl doctor` names it.
 
 `mode` (`full` or `lite`) is a project setting recorded in the same way, switched with `polyctl mode`
 (`polyctl config set` and `unset` refuse `mode` and name `polyctl mode lite --by <name>` / `polyctl mode full`).

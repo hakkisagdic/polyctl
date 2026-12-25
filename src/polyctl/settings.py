@@ -26,6 +26,11 @@ class Location(str):
     """The kind of a setting that names a repository by URL or path, so separators are allowed."""
 
 
+# What becomes of a candidate nobody named an author for, where no person decided otherwise: "warn" says that its review
+# is not shown to be independent and grants as before; "refuse" grants nothing on it. It warns for one release, and the
+# release after that changes this one word to "refuse" (FAB-4945).
+UNSTATED_AUTHOR_DEFAULT = "warn"
+
 # scope: "project" settings are read from the project first; "machine" settings
 # govern state shared by every project on the machine and are read from there only.
 SETTINGS = {
@@ -111,6 +116,15 @@ SETTINGS = {
         "refused", str, None, None, "project",
         "refused: a reviewer of the implementer's model family is refused; labeled: another model of that "
         "family may review, labeled weaker independence, once a person opts in with --by, on the record"),
+    "review.unstated_author": Setting(
+        UNSTATED_AUTHOR_DEFAULT, str, None, None, "project",
+        "warn: a candidate with no stated author is reviewed and granted, and every surface says that its reviewer's "
+        "independence is not established; refuse: it is neither, until polyctl review --author names who wrote it; "
+        "changed with --by, on the record"),
+    "review.author_families": Setting(
+        [], list, None, None, "project",
+        "model families polyctl review --author may name besides those the adapters, roles and capability matrix declare; "
+        "none: no other"),
     "mode": Setting(
         "full", str, None, None, "project",
         "full: independent reviewer and commit hooks enforced; lite: basic setup without enforcement "
@@ -302,6 +316,7 @@ SETTINGS = {
 CHOICES = {
     "mode": ("full", "lite"),
     "review.same_family": ("refused", "labeled"),
+    "review.unstated_author": ("warn", "refuse"),
     "review.transport": ("spawn", "acp"),
     "language": ("en", "tr"),
     "pr.watch": ("off", "on"),
@@ -312,7 +327,11 @@ CHOICES = {
 # who did it - the name, the login, whether a terminal was attached - to .polyctl/ledger/opt-ins.jsonl.
 # A value written into .polyctl/config.json by hand, which an agent that edits files can do, is not in
 # force until a person's record says the same.
-RECORDED = ("review.same_family", "mode")
+RECORDED = ("review.same_family", "review.unstated_author", "mode")
+
+# What a setting counts as where its value is none it takes. The others fall to their default; one that refuses must not
+# be opened by a misspelt word: `"Refuse"` read as `warn` (FAB-4945).
+UNREADABLE = {"review.unstated_author": "refuse"}
 
 _MISSING = object()
 
@@ -429,6 +448,8 @@ def resolve(cfg, key):
             return (list(value) if isinstance(value, list) else value), source, problem
         problem = problem or (f"{key} is set to {value!r} in the {source} settings, which is not "
                               f"{expected(key)}")
+        if key in UNREADABLE:
+            return UNREADABLE[key], source, problem
     return default(key), "default", problem
 
 

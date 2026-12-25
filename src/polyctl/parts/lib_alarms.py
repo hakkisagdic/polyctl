@@ -433,6 +433,10 @@ PROJECT_FILES = {
     # Held while the baseline or the accepted commands are read and written, so two writers never cross
     # (LEADS-ADAPTERS).
     "harness-lock": "harness-{key}.lock",
+    # The reviewers closed to this project's reviews, beside the configuration a person accepted and not in it
+    # (REVIEWER-CLOSED).
+    "closed-reviewers": "closed-reviewers-{key}.json",
+    "closed-reviewers-lock": "closed-reviewers-{key}.lock",
 }
 
 
@@ -1852,7 +1856,8 @@ def recorded_opt_in(root, setting):
 def commit_author_family(root, cfg, commit, grants=None):
     """The model family that wrote a commit when polyctl can establish it from a grant or the project's
     implementer configuration, else None; commit-message trailers and author strings an implementer
-    writes itself are never trusted to name the family a reviewer must differ from (LITE-CATCHUP-1)."""
+    writes itself are never trusted to name the family a reviewer must differ from (LITE-CATCHUP-1).
+    What was stated of the candidate the commit landed stands beside it, never in its place: committed_claim (FAB-4945)."""
     if grants is None and root:
         try:
             grants, _ = ledger_grants(root)
@@ -1982,6 +1987,10 @@ def lite_window(root, start_head=None, cfg=None):
         grants, _ = ledger_grants(root)
     except Exception:
         grants = None
+    try:
+        statements, unread = author_statements(root), None
+    except Exception as exc:
+        statements, unread = [], str(exc) or type(exc).__name__
     commits = []
     for raw in out.split(b"\0"):
         if not raw.strip():
@@ -2009,6 +2018,9 @@ def lite_window(root, start_head=None, cfg=None):
             "trailers": trailers,
         }
         item["author_family"] = commit_author_family(root, cfg, item, grants)
+        item["claimed"] = committed_claim(statements, item)
+        if unread:
+            item["claims_unread"] = unread                      # who is said to have written it is unknown, not nobody
         commits.append(item)
     return commits
 

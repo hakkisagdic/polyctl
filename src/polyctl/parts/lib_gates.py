@@ -1742,7 +1742,7 @@ STANDIN_LIMITS = (
 
 
 def write_review_request(root, cfg, candidate, scope, diff_digest, boundary, slice_id, paths, prompt,
-                         criteria=None, threat_model=None, boundary_file=None):
+                         criteria=None, threat_model=None, boundary_file=None, written_by=()):
     """A review request a person can carry to a session polyctl cannot reach (#75).
 
     Written when no reviewer could be reached for a staged candidate: the prompt the
@@ -1761,10 +1761,12 @@ def write_review_request(root, cfg, candidate, scope, diff_digest, boundary, sli
     from .storage import replace_file_durably
     nonce = secrets.token_hex(16)
     directory = review_requests_dir(root)
+    # The families stated for the candidate, where any were; the implementer's is a guess (FAB-4945).
+    author = f"author's ({', '.join(written_by)}, as stated)" if written_by else "implementer's"
     text = (f"# polyctl review request {nonce}\n\n"
             "No reviewer could be reached for the staged candidate below. Paste everything\n"
             "under the line into a session running a different model family from the\n"
-            "implementer's, save its whole answer to a file, and then a person runs:\n\n"
+            f"{author}, save its whole answer to a file, and then a person runs:\n\n"
             f"    polyctl collect-review {nonce} --response <file> --model <the model that answered> --by <your name>\n\n"
             f"The request binds to candidate `{candidate['digest']}`; if the staged bytes change,\n"
             "it no longer applies.\n\n---\n\n"
@@ -1840,6 +1842,9 @@ def record_review(root, name, data, evidence, verdict, reviewer=None, fallback=F
         "reviewer": reviewer,
         "slice": evidence.get("slice"),
     }
+    if evidence.get("authorship") is not None:
+        # Who wrote the staged candidate, as stated, or that nobody said (FAB-4945).
+        row["authorship"] = evidence["authorship"]
     if row["kind"] == "commit-range":
         row["commits"] = evidence.get("commits")
         if evidence.get("author") is not None:

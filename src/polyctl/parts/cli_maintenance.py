@@ -2072,7 +2072,8 @@ def _prove_steps(cfg, root, tree, stamp, links, unlinked, heard):
             "run `polyctl verify -p quick` and read the failing gate:\n" + _last_lines(heard.getvalue())
     with contextlib.redirect_stdout(heard):
         reviewed = cmd_review(tree_cfg, SimpleNamespace(action=None, rid=None, any=False, run=None, boundary=None,
-                                                        paths=None, commits=None, timeout=None))
+                                                        paths=None, commits=None, timeout=None,
+                                                        authors=_prove_authors(tree_cfg)))
     if reviewed != 0:
         return False, "the reviewer did not approve a trivial candidate", \
             "read the review it wrote (archived below); exit 3 means no reviewer could review:\n" \
@@ -2125,7 +2126,7 @@ def cmd_prove(cfg, args):
         note = f"tier: {T.label(reviewer.get('tier'))}" if T.weaker(reviewer.get("tier")) else None
     elif not reviewer["configured"]:
         note = f"not configured — {T.WAYS_FORWARD} (docs/roles.md)"
-    elif reviewer.get("kind") == "configuration-error":
+    elif reviewer.get("kind") in ("configuration-error", "closed"):
         note = f"{_reviewer_probe_text(reviewer)} (docs/roles.md)"
     else:
         note = f"{_reviewer_probe_text(reviewer)} — name a reviewer that answers in .polyctl/config.json (docs/roles.md)"
@@ -2311,14 +2312,15 @@ def cmd_restore(cfg, args):
     return 1 if unverified else 0
 
 
-def _shipped_tool_lines(root):
+def _shipped_tool_lines(root, closed=()):
     """`polyctl doctor`'s lines naming any PATH copy of a tool that ships with polyctl (`polyctl-api-review`) whose version differs
-    from this polyctl's own (API-REVIEWER-TOOLS-2)."""
+    from this polyctl's own (API-REVIEWER-TOOLS-2). A program of `closed`, a closed reviewer's, is not asked its version
+    (REVIEWER-CLOSED)."""
     lines, seen = [], set()
     binaries = sorted({binary for adapter in A.package_adapters().values()
                        for contract in (A.tool_review_contract(adapter),)
                        if contract is not None and not contract.get("install") and not contract.get("release")
-                       for binary in A.adapter_binaries(adapter)})
+                       for binary in A.adapter_binaries(adapter) if binary not in closed})
     for binary in binaries:
         for entry in A.search_directories():
             cand = A.program_path(binary, path=entry)
@@ -2431,6 +2433,9 @@ def cmd_doctor(cfg, args):
             f"reviewer probe  {probe_tone}{_reviewer_probe_text(reviewer_probe)}"
             f"{C['reset']}"
         )
+    # A fallback the probe did not come to among them (REVIEWER-CLOSED).
+    for line in _closed_reviewer_lines(cfg):
+        print(line)
     # The tier the next review would stand in, and whether any does (REVIEW-TIERS).
     from . import tiers as T
     tier_text, tier_problems = _active_review_tier(cfg)
@@ -2688,6 +2693,6 @@ def cmd_doctor(cfg, args):
             print(f"                {C['dim']}{c} → {os.path.realpath(c)}{C['reset']}")
         print(f"                {C['dim']}keep one: drop the shell alias, or "
               f"uv tool uninstall polyctl{C['reset']}")
-    for line in _shipped_tool_lines(root):
+    for line in _shipped_tool_lines(root, _closed_programs(cfg)):
         print(line)
     return 0 if reviewer_probe["ok"] and not redirected else 1

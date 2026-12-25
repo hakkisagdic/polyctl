@@ -50,6 +50,7 @@ COMMAND_SECONDS = 600
 BOUNDARY = "calc.divide(a, b) returns a divided by b and raises ValueError when b is 0"
 REVIEWER_ID = "stand-in-reviewer"
 REVIEWER_FAMILY = "stand-in"
+AUTHOR_FAMILY = "google"            # stated for each change: the family the default profile's implementer declares
 
 CALC = '''"""A tiny calculator: the module the demo's agent changes."""
 
@@ -395,7 +396,7 @@ class _Demo:
         code, _ = self.polyctl("verify")
         if code:
             raise _Stopped(f"polyctl verify exited {code}, where the tests pass")
-        code, output = self.polyctl("review", "--boundary", BOUNDARY)
+        code, output = self.polyctl("review", "--author", AUTHOR_FAMILY, "--boundary", BOUNDARY)
         if code != 1 or Verdict.NEEDS_CHANGES.value not in output:
             raise _Stopped(f"polyctl review exited {code}, where the review was to find the bug and say "
                            f"{Verdict.NEEDS_CHANGES.value}")
@@ -420,7 +421,7 @@ class _Demo:
         code, _ = self.polyctl("verify")
         if code:
             raise _Stopped(f"polyctl verify exited {code}, where the tests pass")
-        code, output = self.polyctl("review", "--boundary", BOUNDARY)
+        code, output = self.polyctl("review", "--author", AUTHOR_FAMILY, "--boundary", BOUNDARY)
         if code != 0 or Verdict.APPROVED.value not in output:
             raise _Stopped(f"polyctl review exited {code}, where the fix was to be {Verdict.APPROVED.value}")
         code, output = self.polyctl("commit-ok")

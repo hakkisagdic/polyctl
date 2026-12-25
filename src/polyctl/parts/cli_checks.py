@@ -270,6 +270,8 @@ def _print_lite_window(window, choice=None, plan=False):
     print(f"lite window: {count} {noun}")
     for c in window:
         fam = f", family: {c['author_family']}" if c.get("author_family") else ""
+        claimed = ", ".join(A.authorship_families(c.get("claimed")))
+        fam += f", stated: {claimed}" if claimed else ", stated: cannot be read" if c.get("claims_unread") else ""
         print(f"  {c['short']}  {A.shown_text(c.get('subject') or '')}  ({A.shown_text(c.get('author') or '')}{fam})")
     if plan:
         print("choices for `polyctl mode full --by <name>`:")
@@ -340,17 +342,23 @@ def _review_lite_commit(cfg, root, commit, by, boundary=None, statement=None):
     if parent and A.range_unchanged(root, parent, commit["sha"]) is True:
         A.record_lite_catchup(root, commit, "reviewed-clean", by=by, why="commit has no net tree change")
         return "reviewed-clean"
+    if commit.get("claims_unread"):
+        print(f"  {C['red']}not reviewed{C['reset']}: the record of who wrote commit {commit['short']} cannot be read: "
+              f"{A.shown_text(commit['claims_unread'])}; the commit stays pending")
+        return "pending"
     established = commit.get("author_family") or A.commit_author_family(root, cfg, commit)
     stated = (
         {key: statement[key] for key in ("family", "by", "user", "interactive")}
         if statement and statement.get("family")
         else None
     )
-    if established or stated:
+    claimed = commit.get("claimed")                         # what was stated of it adds families, never replaces one
+    if established or stated or claimed:
         author = {
             "role": None, "actor": commit.get("author"), "adapter": None,
             "family": str(established).strip().lower() if established else None,
             "grant": None, "stated": stated,
+            **({"claimed": claimed, "held": _implementers_held(cfg, claimed)} if claimed else {}),
         }
     else:
         author = None
@@ -2014,6 +2022,8 @@ def _catchup_author(item, statement):
         if statement and statement.get("family") else None
     author.update(family=str(recorded.get("family") or "").strip().lower() or None,
                   grant=item.get("grant"), stated=stated)
+    # What was stated of the candidate when it landed, beside what its grant recorded and never in its place (FAB-4945).
+    author.update({key: recorded[key] for key in ("claimed", "held") if recorded.get(key)})
     return author
 
 
@@ -2021,7 +2031,7 @@ def _catchup_reviewer_note(cfg, author):
     """Why the configured reviewers may not review a range this author wrote, or None; a plan names it early."""
     if M.is_strict(cfg):
         try:
-            _resolve_matrix(cfg, require_independent=True, author_families=_author_families(author))
+            _resolve_matrix(cfg, require_independent=True, author_families=_range_families(author))
         except M.MatrixError as exc:
             return "; ".join(exc.problems[:2])
         return None
@@ -2322,7 +2332,7 @@ def cmd_catchup(cfg, args):
                 did += 1
             continue
         author = _catchup_author(item, statement)
-        families = _author_families(author)
+        families = _range_families(author)
         if not families:
             # A review by the family that wrote the range would not be independent (#65).
             totals["unnamed"] += 1

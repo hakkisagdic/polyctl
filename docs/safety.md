@@ -96,7 +96,7 @@ the preceding canonical JSON object. `polyctl commit-check` validates the comple
 chain before selecting the newest decision and refuses a missing or incorrect link. A
 non-empty legacy ledger without links is unreadable and is never rewritten implicitly.
 Across every chained ledger the gate reads (`authority`, `verifications`, `waivers`,
-`reviews`, `decisions`, `plans`, and `opt-ins`), a row counts only within the prefix this
+`reviews`, `decisions`, `plans`, `authors`, and `opt-ins`), a row counts only within the prefix this
 machine's checkpoint store (`~/.polyctl/ledger-checkpoints.json`, outside the tree) records `polyctl`
 committing: a self-consistent row appended into the working tree by hand is ignored on read
 and blocks further appends until removed, and a ledger copied in with no checkpoint entry on
@@ -165,6 +165,12 @@ rings the desktop and the phone once for the commits it names, turns red and mai
 rings again when another lands; `polyctl alarms snooze landed-without-grant --until <date> --why <reason>` holds
 it while a person deals with them. On polyctl's own history - 428 commits since the first grant's head, none a
 merge - the whole check takes about 25 ms.*
+
+Who wrote a staged candidate is a statement too (`polyctl review --author`,
+[roles](roles.md#who-wrote-the-candidate)): whoever hands it over names the family, polyctl records who said so and
+holds the reviewer to it, and it cannot tell a true statement from a false one. What it no longer does is
+answer for nobody: with no statement the review is `author not established`, never another model family's.
+`polyctl config set review.unstated_author warn --by <name>`, which lets such a candidate land, is a person's act.
 
 Two more acts weaken what a review is independent of, and both are a person's in the same way
 ([review tiers](roles.md#review-tiers)). `polyctl person-review --by <name>` records a person's verdict on
@@ -685,7 +691,7 @@ again is unseen again. The record is kept outside the tree an agent writes, in
 It is a person's command: `--by` names a person, never an agent or a role, and no grant polyctl checks admits
 it (`allowlist.FORBIDDEN`).
 
-Before any command that records a person's act (`--by` on `polyctl harness seen`, `polyctl waive`,
+Before any command that records a person's act (`--by` on `polyctl harness seen`, `polyctl waive`, `polyctl reviewer open`,
 `polyctl person-review`, `polyctl commit-ok`, `polyctl mode lite`, `polyctl config`, `polyctl features`,
 `polyctl init --review-tier same-family`, `polyctl collect-review`, `polyctl catchup` and `polyctl restore`),
 polyctl checks the environment against one tripwire list (`AGENT_HARNESS_ENV`): `TRAYCER_AGENT_ID`, `TRAYCER_EPIC_ID`,

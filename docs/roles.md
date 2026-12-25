@@ -235,9 +235,12 @@ ledger row's `tier`, `polyctl commit-ok`, `polyctl reviews` and `polyctl stats`.
 
 | tier | who reviews | when polyctl accepts it | label |
 |---|---|---|---|
-| another model family | a model of a family other than the implementer's | always: the default, and the strongest | none |
-| same family | another model of the implementer's family | only once a person has opted in, on the record | same family: weaker independence |
+| another model family | a model of a family other than every stated author's | always: the default, and the strongest | none |
+| same family | another model of the author's family | only once a person has opted in, on the record | same family: weaker independence |
 | person | a person, who reads the diff and records the verdict | always, through `polyctl person-review` | person review |
+
+A review of a staged candidate whose author nobody stated stands in none of the three: it is recorded
+`author-not-established` and labeled `author not established`.
 
 One rule decides the tier. `polyctl role set`, the reviewer probe that `polyctl init`, `polyctl doctor` and
 `polyctl prove` run, `polyctl review`, `polyctl commit-ok`, the [capability matrix](capability-matrix.md) and
@@ -256,6 +259,66 @@ and whether a terminal was attached go to `.polyctl/ledger/opt-ins.jsonl`. A val
 opt-in leaves every same-family review granting nothing. In a capability-matrix project the
 opt-in makes a binding of the implementer's family and another model argument eligible; the
 implementer's own binding never is.
+
+### Who wrote the candidate
+
+The implementer role says who is asked to write next, not who wrote what is staged. polyctl held a
+reviewer to that role, so with Qwen in it DeepSeek reviewed the branch DeepSeek had written, and the
+record said "another model family". Now whoever hands the candidate over states who wrote it:
+
+```bash
+polyctl review --author deepseek                                      # one family wrote it
+polyctl review submit --author deepseek,model=<model>,tool=opencode   # its model and the tool too, where known
+polyctl review --author tool=codex --author deepseek                  # two did; codex's adapter declares its family
+```
+
+- **A statement is a claim, not proof.** polyctl cannot see which model wrote a change. It records what was
+  said and who said it - the role and actor polyctl started, if it did, the login, whether a terminal was
+  attached and the agent harness the environment names - and checks none of it. An agent that states a
+  family falsely has a false record under its name, not a review by another family.
+- **What polyctl has on record is said beside it.** Where the families stated do not include the one of the
+  implementer role, `polyctl review` and `polyctl commit-ok` print a `contradiction` line, and the review and the grant
+  record it. It is what a false statement looks like, so read it.
+- **An agent's statement adds an author and takes none away.** Any agent can make one, the one that wrote the candidate
+  among them, so a reviewer is held to the families stated and to the implementer role as well: whoever that role keeps
+  out with nothing stated stays out. That is its family as the block or its adapter declares it, and under
+  `review.same_family` `labeled` its model too, where `opus` and `claude-opus-5-5`, or a model with and without its
+  provider's prefix, its context size (`[1m]`) or its release date, are not taken for two. Where neither the block nor its adapter names a family, no reviewer can be
+  shown to differ from it and all are refused: write `family` in the implementer block, which most adapters need, since
+  few run the models of one vendor alone; the statement already made then stands. The role that counts is the one
+  held when the statement was made; a role that moves on afterwards neither opens nor closes a review, so a role put
+  aside while a statement was made and put back since shows only in the `contradiction` line.
+- **A person's word sets the role aside.** Once a person made the statement - at a terminal, with no agent harness in the
+  environment and no role's turn behind it - a reviewer is held to the authors stated alone, and a model of the
+  implementer's family may review what another wrote.
+- **It is about exact bytes.** It is kept in `.polyctl/ledger/authors.jsonl` for the staged candidate's digest, before
+  a reviewer is looked for. A retry, a fallback, a submitted review's run, `polyctl collect-review`, `polyctl commit-ok`
+  and `polyctl catchup` read it there; a candidate that changes needs its own. A later statement for the same bytes adds
+  authors and takes none back; the same family stated again with its model or tool is that author, and `polyctl review`
+  says so. `polyctl commit-ok --author` takes one too, as a candidate under a review waiver has no review to state it in.
+- **Every author counts.** A reviewer or fallback of any stated family, or one that declares no family, is
+  skipped with its reason and the next is asked. When none is left the review does not start, and says why
+  for each. Under `review.same_family` `labeled` another model of an author's family may review, labeled,
+  where that author's `model=` was stated. A review asked section by section is held to each reviewer that
+  answered one, and stands in the weakest tier among them: where an author stated later is the family of any of
+  them, it grants nothing and the candidate is reviewed again.
+- **A closed reviewer still stops the review**, though the statement left it out: see
+  [a reviewer that is closed](#a-reviewer-that-is-closed).
+- **A family polyctl does not know is refused**, since a misspelt one would make every reviewer another family. It
+  knows those the shipped adapters, the project's roles and its capability matrix declare, and those in
+  `review.author_families`. `claude`, `gemini` and `gpt` are read as `anthropic`, `google` and `openai`. An unknown `tool=`
+  is refused too. `--author person` states work no model wrote, and only in a person's own terminal.
+- **With no statement, nothing is called independent.** The implementer role still picks who may review, as
+  a guess and named as one. The review and its ledger row say `not established`, the commit carries no
+  `Polyctl-Author` trailer, and `polyctl review` and `polyctl commit-ok` print a warning that names the slice and the session the
+  implementer role names. For one release that is all; a later one refuses such a candidate.
+  `polyctl config set review.unstated_author refuse --by <name>` refuses it now, and a value it does not take, such
+  as `Refuse`, counts as `refuse`. A person's review needs no
+  statement, and lite mode, which enforces nothing, only warns.
+
+A review from before this reads `author not recorded`, and `polyctl commit-ok` treats it as one with no
+statement. A retrospective review (`--commits`) is held to its range's author as before: see
+[catch-up](features.md).
 
 **Person.** A person reviews in two steps, so what they approve is exactly what they read:
 
@@ -287,7 +350,12 @@ rejection of the same bytes: stage the fix, or waive the review. A capability-ma
 records reviews only from its declared bindings and refuses it.
 
 **Catch-up** keeps its rule: a waived range is held to the family that wrote it, and no
-same-family tier reaches it, since the grant recorded that family and never its model. A
+same-family tier reaches it, since the grant recorded that family and never its model. Families stated for the
+candidate with `polyctl review --author` are added to the one the grant recorded for the role that landed it, and never
+replace it; the review's header calls them stated, not proven. Where no person made the statement, the family of
+whoever held the implementer role when it was made, and when the grant was given, is held to as well, and where one of
+them names no family the range waits, its author not established, until a person names the author with
+`polyctl catchup --author-family <family> --by <name>`. A commit of the lite window is held to the same rule. A
 person's review of exactly the range (`polyctl person-review --commits <range> --by <name>`, with
 the range `polyctl catchup --plan` names) holds whichever family wrote it, and `polyctl catchup` closes the
 waiver on it with no reviewer started.
@@ -378,6 +446,52 @@ as transient is `BlockingIOError`, recognised by its type, because the type itse
 names the resource condition. This is a decision with that cost, recorded here
 rather than left to the order of the checks (backlog #101).
 
+### A reviewer that is closed
+
+A reviewer a person has decided to leave alone for now - its quota is kept for something else, or is
+spent - is closed, so a review does not go to it only because the one before it could not answer:
+
+```bash
+polyctl reviewer                                                              # each reviewer, open or closed, and why
+polyctl reviewer close <reviewer> --why "quota kept for the release" --until 2027-01-31
+polyctl reviewer open <reviewer> --by <name>                                  # a person takes that away before then
+```
+
+A review that comes to a closed reviewer stops there. The reviewer is not started, its version is not asked
+and no quota is rotated for it; no reviewer after it is tried, and no earlier one is retried. The review ends
+UNAVAILABLE, with no verdict and exit 3, and says which reviewer is closed, why, until when, and why each one
+before it gave no review. It holds wherever polyctl starts a reviewer: `polyctl review`, a submitted review, each
+section of a sectioned one, a review of a landed range, catch-up, the second family an `enterprise` slice asks,
+`polyctl ci review`, a tool reviewer, and the probe of `polyctl doctor`, `polyctl init`, `polyctl mode full` and `polyctl prove`.
+The probe says `closed, not called`, and `polyctl doctor` lists each closed reviewer, one the probe did not come to
+among them. A closed reviewer that a review does not come to changes nothing. The bug hunter is no reviewer,
+and is not held. Closing takes back no review: what a reviewer approved before it was closed still grants for those bytes.
+
+A review walks its reviewers in the order the project configured, and stops at the first closed one unless
+one before it answered. That holds whatever else would have kept the closed one from running: one skipped because it is
+of the [author's family](#who-wrote-the-candidate), or the implementer's, still ends the walk where it stands. Otherwise
+`--author`, a claim any agent may make, would carry a review past a reviewer that only a person may open.
+
+- **The end date** is written `YYYY-MM-DD` and nothing else, and is the last day the reviewer is closed: that
+  whole day is closed by this machine's clock, and the reviewer opens by itself as the next day begins. polyctl
+  prints that moment with its offset from UTC and keeps it, so a machine moved to another time zone does not
+  move it. A day that has passed is refused. Without `--until` it stays closed until a person opens it.
+- **The name** is the one the review prints: the reviewer's `id`, or its binding in a project with a capability
+  matrix. A name the project has no reviewer by is refused, since it would close nothing. A reviewer configured
+  again under another `id` is another reviewer; `polyctl reviewer` shows a mark that names none.
+- **The mark** is kept in `~/.polyctl/closed-reviewers-<project>.json`, beside the configuration and not in it, so
+  what a person accepted stays as accepted and `polyctl harness seen` is not asked again. It covers one project, with
+  its linked worktrees. A mark that cannot be read counts as closed, and what is wrong with it is printed; where
+  the file itself cannot be read every reviewer counts as closed, until a person runs
+  `polyctl reviewer open --all --by <name>`. A file that is gone is a project with no mark, so whoever can delete it can
+  open a reviewer: the mark keeps quota for later and is no guard against an agent.
+- **Who** may close one is anyone, as anyone may place a hold: it only stops reviews, and grants nothing. Who
+  closed it is recorded, and closing it again can only make it longer. Opening one before its date is a person's
+  act, held as `polyctl harness seen` is
+  ([safety.md](safety.md#harness-configuration-an-agent-changed-waits-for-a-person)).
+- **A review already running** reads the mark each time it comes to a reviewer, and again after a wait for quota.
+  A reviewer that has started is not stopped: `polyctl review cancel` stops it.
+
 Reviewer executable discovery is bounded independently of environment cardinality:
 polyctl examines at most the first 64 `PATH` directories, 32 built-in/version-manager
 fallback directories, 16 Windows `PATHEXT` suffixes, and 8 distinct executable
@@ -404,6 +518,9 @@ and marked when it came from a fallback. `polyctl init` and manual `polyctl doct
 additionally issue an exact-nonce probe and report the selected route, resolved
 binary, version, and reason; scheduled `doctor --check` stays static and spends no
 reviewer quota.
+
+Where the candidate's author was stated, a reviewer is held to that author, with or without a capability
+matrix ([above](#who-wrote-the-candidate)), and to the rest of this section as well until a person made the statement.
 
 Configs without a capability matrix refuse a reviewer that runs as the
 implementer's session, declares the implementer's family, or - where the two do

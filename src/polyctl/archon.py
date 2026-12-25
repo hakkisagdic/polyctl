@@ -315,6 +315,7 @@ def cmd_archon_gate(cfg, args):
     except RuntimeError as exc:
         return _emit({"ok": False, "refused": "staged", "detail": str(exc)}, EXIT_REFUSED)
 
+    unstated = None
     # 3. Check review pin without starting any reviewer actor.
     mode = cli.project_mode(wt_cfg)
     try:
@@ -393,6 +394,9 @@ def cmd_archon_gate(cfg, args):
                 step = "commit-ok"
             return _emit({"ok": False, "refused": step, "detail": detail, "mode": mode}, EXIT_REFUSED)
 
+        # What the grant warned of is said here too: a later version refuses a candidate with no stated author (FAB-4945).
+        unstated = next((_compact_detail(line) for line in out_ok.splitlines() if "author not established: " in line), None)
+
         # 5. Commit the granted tree via `polyctl commit`.
         rc_commit, out_commit = _capture_call(
             cli.cmd_commit, wt_cfg, SimpleNamespace(message=message, file=None)
@@ -411,6 +415,8 @@ def cmd_archon_gate(cfg, args):
         payload["review"] = review_id
     if profile:
         payload["profile"] = profile
+    if unstated:
+        payload["warning"] = unstated
     return _emit(payload, EXIT_OK)
 
 

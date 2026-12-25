@@ -53,7 +53,7 @@ sed -i.bak "s/v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*/v$V/g" index.html && rm ind
 PYTHONPATH=src python3 -m polyctl --version
 ./bin/polyctl adapters
 polyctl verify
-polyctl review
+polyctl review --author <family>
 polyctl commit-ok
 polyctl commit -m "release: v$V"
 ```
@@ -116,7 +116,7 @@ installs with `brew tap hakkisagdic/tap && brew install polyctl`.
 
 ```bash
 curl -sL "https://github.com/hakkisagdic/polyctl/archive/refs/tags/v$V.tar.gz" | shasum -a 256
-polyctl verify && polyctl review && polyctl commit-ok && polyctl commit -m "brew: $V"
+polyctl verify && polyctl review --author <family> && polyctl commit-ok && polyctl commit -m "brew: $V"
 git push origin main
 cp packaging/homebrew/polyctl.rb "$TAP/Formula/polyctl.rb"
 git -C "$TAP" commit -am "polyctl $V" && git -C "$TAP" push

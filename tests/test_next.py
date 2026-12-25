@@ -135,7 +135,7 @@ def test_a_staged_candidate_is_named_at_the_first_stage_that_does_not_hold(proje
     _verification(project, candidate, passed=False, gates=[{"name": "tests", "passed": False}])
     assert _pipeline(project) == [("gates-failed", "polyctl verify")]
     _verification(project, candidate)
-    assert _pipeline(project) == [("no-review", "polyctl review")]
+    assert _pipeline(project) == [("no-review", "polyctl review --author <family>")]
     _review(project, candidate)
     assert _pipeline(project) == [("no-grant", "polyctl commit-ok")]
     _grant(project, candidate)
@@ -162,21 +162,21 @@ def test_a_record_of_other_bytes_grants_nothing(project):
     assert other["index_tree"] in item["why"] and candidate["index_tree"] in item["why"]
     _verification(project, candidate)
     _review(project, other)
-    assert _pipeline(project) == [("no-review", "polyctl review")]
+    assert _pipeline(project) == [("no-review", "polyctl review --author <family>")]
 
 
 def test_a_review_that_is_not_an_approval_grants_nothing(project):
     candidate = _stage(project)
     _verification(project, candidate)
     _review(project, candidate, verdict="NEEDS_CHANGES")
-    assert _pipeline(project) == [("no-review", "polyctl review")]
+    assert _pipeline(project) == [("no-review", "polyctl review --author <family>")]
 
 
 def test_a_review_that_cannot_be_authorized_grants_nothing(project):
     candidate = _stage(project)
     _verification(project, candidate)
     _review(project, candidate, authorizable=False)
-    assert _pipeline(project) == [("no-review", "polyctl review")]
+    assert _pipeline(project) == [("no-review", "polyctl review --author <family>")]
 
 
 def test_a_review_file_rewritten_after_it_was_recorded_is_a_refusal(project):

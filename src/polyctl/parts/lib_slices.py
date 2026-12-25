@@ -2552,7 +2552,7 @@ _OTLP_VOCAB_ALLOWLIST = {
     "polyctl.verification.profile": frozenset({"quick", "fast", "full", "ci", "default"}),
     "polyctl.review.kind": frozenset({"index-candidate", "commit-range"}),
     "polyctl.review.tier": frozenset({
-        "independent", "same-family", "person", "full", "single", "strict", "lite",
+        "independent", "same-family", "person", "author-not-established", "full", "single", "strict", "lite",
     }),
     "polyctl.outcome": frozenset({
         "PASS", "FAIL", "APPROVED", "NEEDS_CHANGES", "UNAVAILABLE", "INVALID",

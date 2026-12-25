@@ -12,6 +12,14 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 
 ## [Unreleased]
 
+### Behaviour changes
+
+- A reviewer's independence is judged by who wrote the staged candidate, not by the implementer role. `polyctl review` and `polyctl review submit` take `--author FAMILY[,model=MODEL][,tool=ADAPTER]`, once for each family that wrote part of it; the statement is recorded for those exact bytes, with who made it, in `.polyctl/ledger/authors.jsonl`, the review, the grant and the commit's new `Polyctl-Author` trailer. A reviewer or fallback of a stated family is skipped and the next one asked, and a family polyctl does not know is refused (`review.author_families` adds one); `claude`, `gemini` and `gpt` are read as `anthropic`, `google` and `openai`, in a role or a reviewer as well. It is a claim, not proof ([roles](docs/roles.md#who-wrote-the-candidate)) (FAB-4945).
+- Where the families stated do not include the implementer role's, `polyctl review` and `polyctl commit-ok` print and record a `contradiction`. A statement no person made in their own terminal adds an author and takes none away: the implementer role's family is held to as well, as its block or its adapter declares it, and a role with no family named lets nobody review until `family` is written in the implementer block. Catch-up and the lite window hold a landed commit to the same: to whoever held that role when the statement was made and when the grant was given, and it waits for a person where one of them names no family. `polyctl commit-ok --author` states an author too. A review asked section by section is held to every reviewer that answered one and stands in the weakest tier among them, and `polyctl catchup` adds the stated families to the one the grant recorded. `polyctl review` prints the author stated and the tier (FAB-4945).
+- Under `review.same_family` `labeled`, a model name with no version (`opus`) is no longer taken for another model than one that holds the word (`claude-opus-5-5`), nor a model for another than itself behind its provider's prefix (`deepseek/deepseek-v4`), with its context size or release date, or with a dot for the dash in its version, and `auto` names no model: name the versions both roles run (FAB-4945).
+- With no `--author`, a review is recorded and shown as `author not established`, never as another model family. **For this release `polyctl review` and `polyctl commit-ok` only warn, naming the slice and the session; the next release refuses such a candidate.** `polyctl config set review.unstated_author refuse --by <name>` refuses it now. Reviews recorded before this read `author not recorded` and are treated the same (FAB-4945).
+- A commit landed with a `Polyctl-Author` trailer does not match under `polyctl commit-check --range` of an older polyctl, which knows no such trailer: upgrade polyctl where CI runs that check before you land with an author stated. A commit whose author nobody stated carries none and matches as before (FAB-4945).
+
 ### Contributing
 
 - A pull request has one required test check, `inis-test`, and one reading check, `inis-okuma`: a change waits until someone other than its writer has read that exact commit, unless it touches only documents or adds lines to tests, and the label `inis-beklet` holds a change back. `.github/landing/README.md` has the rules (FAB-5107).
@@ -20,6 +28,10 @@ closed in parentheses: `#n`, or `part of #n` for a row still open, each kept wit
 ### Behaviour changes
 
 - The Codex adapter's default and review model are both `gpt-6.3-astra`: `polyctl init --profile` writes it for the Codex implementer and reviewer, and a configuration that names another model keeps it. Codex as both implementer and `--review-tier same-family` reviewer now needs `--reviewer-model` (or `--model`) to name another Codex model, since a model never reviews its own work (FAB-5241).
+
+### New commands
+
+- `polyctl reviewer close <reviewer> --why "…" [--until YYYY-MM-DD]` closes one reviewer to a project's reviews, `polyctl reviewer` shows which are closed, and a person opens one with `polyctl reviewer open <reviewer> --by <name>`. A review that comes to a closed reviewer stops there with exit 3 and no verdict, naming it, the reason, the date and why the ones before it gave no review; neither it nor one after it is called, where a review used to go on to the next reviewer by itself, and one the review would have skipped for its family stops it all the same. The end date is closed whole on this machine's clock and the reviewer then opens by itself; a mark that cannot be read counts as closed. `polyctl doctor` and the reviewer probe show a closed reviewer and do not call it. The reviewer settings a person accepted are unchanged, no new `polyctl harness seen` is asked, and with none closed reviews run as before ([roles](docs/roles.md#a-reviewer-that-is-closed)) (FAB-4944).
 
 ### Fixes
 

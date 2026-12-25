@@ -130,7 +130,7 @@ def suggested_command_words(template, root=None, *, slice_id=None, question_id=N
     if template == "commit-ok":
         return prefix + ("commit-ok", "--verify")
     if template == "review":
-        return prefix + ("review",)
+        return prefix + ("review", "--author", "FAMILY")
     if template == "collect-review":
         return prefix + ("collect-review", "NONCE", "--response", "FILE", "--model", "MODEL", "--by", "NAME")
     if template == "commit":

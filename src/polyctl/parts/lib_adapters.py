@@ -514,6 +514,13 @@ def vendor_list():
         if isinstance(vendors, list) else []
 
 
+def family_aliases():
+    """{another name people write for a model family: the name its adapter declares}, from the vendor list. Only names that
+    can mean nothing else: a model name is no family."""
+    named = _vendor_document().get("family_aliases")
+    return {str(name).lower(): str(family).lower() for name, family in named.items()} if isinstance(named, dict) else {}
+
+
 def shipped_adapter_ids():
     """The ids of the adapters in the package itself, whatever a user or a project layers over them."""
     ids = set()

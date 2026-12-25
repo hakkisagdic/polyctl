@@ -26,6 +26,8 @@ MATRIX_REFUSALS = {
     "family": "same model family as implementer",
     "family/model": "same model as implementer",
     "author-family": "same model family as the author",
+    "author-family/model-unnamed": "same model family as the author, whose model is not stated",
+    "author-family/model": "same model as the author",
 }
 
 IMPLEMENTER_REQUIREMENTS = {
@@ -231,7 +233,7 @@ def _concrete(value):
     return isinstance(value, str) and bool(value.strip()) and value.strip().lower() != "auto"
 
 
-def resolve(cfg, require_independent=True, author_families=(), same_family=False):
+def resolve(cfg, require_independent=True, author_families=(), same_family=False, stated=(), implementers=None):
     """Validate and resolve a strict config.
 
     Returned dictionaries contain runtime argv templates for the CLI, but callers
@@ -242,6 +244,14 @@ def resolve(cfg, require_independent=True, author_families=(), same_family=False
     retrospective review. Its independence is judged against them instead of the
     implementer binding, which need not be the author: a binding of one of those
     families is ineligible, and the implementer's may review what another wrote.
+
+    ``stated`` are the authors stated for a staged candidate, [{family, model}]. They
+    are held to in the same way, but for the opted-in same-family
+    tier, which reaches an author whose model was stated too (FAB-4945). ``implementers``
+    are who held the implementer role when that was stated, [{family, model}], held to
+    beside them: the implementer binding where it is None, and nobody where it is empty,
+    once a person made the statement. No agent's statement lets in a binding that is
+    ineligible with nothing stated.
 
     Which tier a binding stands in is decided by tiers.tier, as it is for every
     reviewer (REVIEW-TIERS). ``same_family`` is whether a person's recorded opt-in
@@ -424,7 +434,16 @@ def resolve(cfg, require_independent=True, author_families=(), same_family=False
                     "reviewer argv must expand placeholders: %s" % ", ".join(missing),
                 )
         # Family comes only from the bound model declaration, so an inline field cannot spoof a tier.
-        if author_families:
+        if stated:
+            decided, refusal = tiers.tier(
+                {"family": identity["family"], "declared": identity["family"], "model": identity["model_argument"]},
+                {"stated": list(stated), "implementers": [
+                    {"family": each.get("family"), "declared": each.get("declared", each.get("family")),
+                     "model": each.get("model")}
+                    for each in ([{"family": implementer_identity["family"], "model": implementer_identity["model_argument"]}]
+                                 if implementers is None else implementers)]},
+                same_family=same_family)
+        elif author_families:
             decided, refusal = tiers.tier({"declared": identity["family"]},
                                           {"range": True, "families": list(author_families)})
         else:
@@ -449,7 +468,9 @@ def resolve(cfg, require_independent=True, author_families=(), same_family=False
         raise MatrixError(problems)
     if require_independent and not any(route["eligible"] for route in routes):
         raise MatrixError(
-            ("reviewer chain has no binding independent of the author's model family" if author_families
+            ("reviewer chain has no binding independent of the author's model family"
+             + ("; the implementer's family reviews only what a person, in their own terminal, stated that another "
+                "family wrote" if stated and implementers != [] else "") if author_families or stated
              else "reviewer chain has no binding independent of the implementer binding and model family"
                   + ("" if same_family else "; a binding of the implementer's family and another model reviews "
                                             "only where a person opted in (review.same_family labeled)"),),
@@ -511,7 +532,7 @@ def safe_unavailable_reason(kind):
     """Collapse invocation kinds to the closed, non-diagnostic evidence vocabulary.
 
     Retry and fallback decisions consume the full ``kind`` before this boundary.
-    Evidence intentionally preserves only three actionable, content-free reasons;
+    Evidence intentionally preserves only four actionable, content-free reasons;
     every other closed or unknown kind becomes ``runtime unavailable`` rather than
     persisting process diagnostics or growing an open-ended authority schema.
     """
@@ -519,6 +540,7 @@ def safe_unavailable_reason(kind):
         "missing-binary": "tool not installed",
         "timeout": "timeout",
         "silence": "no output",
+        "closed": "reviewer closed",
     }.get(str(kind or ""), "runtime unavailable")
 
 

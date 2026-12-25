@@ -116,19 +116,29 @@ binding whose bound model has the implementer's family and a different `argument
 is eligible, and its reviews are labeled `same family: weaker independence`. The
 implementer's own binding, and a binding of the same model argument, never are.
 
+A staged candidate whose author was stated (`polyctl review --author`) is judged against that author
+too: a binding whose bound model has any stated author's family is
+ineligible, unless the project is opted in, the author's model was stated and the arguments differ. A binding of the
+implementer binding's family stays ineligible as above until a person made the statement. Known families are those the matrix declares and the
+adapters'. With no statement the implementer binding is a guess, and the review is recorded
+`author-not-established` ([roles](roles.md#who-wrote-the-candidate)).
+
 A retrospective review of a waived range (`polyctl catchup`) reviews whoever wrote the
 range, who need not hold the implementer binding by then. Its independence is judged
 against the family that wrote it instead: a binding whose bound model has that family
 is ineligible, and the implementer binding may review what another family wrote. The
 family comes from the grant under the waiver - the implementer binding's family when
 polyctl started the implementer's turn - or from a person, with
-`polyctl catchup --author-family <family> --by <name>`.
+`polyctl catchup --author-family <family> --by <name>`. Families stated for the candidate are added to it.
 
 Among eligible reviewers, existing runtime behavior is preserved. Missing tools,
 timeouts, silence, quota and authentication failures advance to the next eligible
 fallback. A substantive response with malformed review output becomes `INVALID`;
 it does not shop the candidate to another reviewer. If every eligible route is
-runtime-unavailable, `polyctl review` exits 3 and records no review round.
+runtime-unavailable, `polyctl review` exits 3 and records no review round. A binding closed with
+`polyctl reviewer close <binding>` ends the review where the chain comes to it, an ineligible binding too, with the
+same exit and no later fallback tried ([roles.md](roles.md#a-reviewer-that-is-closed)); its attempt is recorded as
+`reviewer closed`, without the reason a person wrote.
 
 ## Migration boundary
 

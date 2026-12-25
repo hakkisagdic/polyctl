@@ -321,7 +321,8 @@ def test_each_forbidden_command_is_the_operation_it_performs_however_its_places_
 
     assert found and found[0][2] == rule, (rule, found)
     assert found[0][0].startswith((reason, CODE, HOOK, "changes the settings that govern its own review",
-                                   "opts into same-family review")), (rule, found)
+                                   "opts into same-family review", "lets a candidate land with no stated author")), \
+        (rule, found)
 
 
 @pytest.mark.parametrize("rule, reason", [
@@ -336,6 +337,7 @@ def test_each_forbidden_command_is_the_operation_it_performs_however_its_places_
     ("Bash(polyctl push --min=5 allow)", "opens a push window"),
     ("Bash(polyctl hooks --allow-shared-hooks uninstall)", "removes the hooks"),
     ("Bash(polyctl config --machine set review.same_family labeled --by p)", "opts into same-family review"),
+    ("Bash(polyctl config set review.unstated_author warn --by p)", "lets a candidate land with no stated author"),
     ("Bash(polyctl init --review-t same-family --by p)", "opts into same-family review"),
     ("Bash(polyctl init --review-tier=same-family --by p)", "opts into same-family review"),
     ("Bash(polyctl catchup --author-fam f --by b)", "names the family that wrote a waived range"),

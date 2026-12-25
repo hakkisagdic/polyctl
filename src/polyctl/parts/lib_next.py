@@ -467,7 +467,8 @@ def pipeline_items(cfg):
             waiver, _notes = review_waiver_for(root, running, candidate["digest"])
         except Exception as exc:
             return [next_item("implementer", "waiver-unreadable",
-                              f"the waiver ledger cannot be read: {reason_of(exc)}", "polyctl review", slice=slice_id)]
+                              f"the waiver ledger cannot be read: {reason_of(exc)}",
+                              "polyctl review --author <family>", slice=slice_id)]
         if not waiver:
             try:
                 decision = candidate_review_decision(root, cfg["reviews"], candidate["digest"])
@@ -478,7 +479,7 @@ def pipeline_items(cfg):
                 return [next_item("implementer", "no-review",
                                   decision.get("problem")
                                   or "no APPROVED review is bound to these bytes: a review of another candidate "
-                                     "grants nothing", "polyctl review", slice=slice_id)]
+                                     "grants nothing", "polyctl review --author <family>", slice=slice_id)]
 
     try:
         grant = latest_authority_decision(root)

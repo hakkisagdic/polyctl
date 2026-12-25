@@ -45,6 +45,8 @@ A._part("cli_next", globals())
 
 
 A._part("cli_review", globals())
+A._part("cli_closed", globals())
+A._part("cli_authors", globals())
 
 
 A._part("cli_project", globals())
@@ -540,6 +542,10 @@ def build_parser(root=None, prog=None):
     rw.add_argument("--run", help=argparse.SUPPRESS)
     rw.add_argument("--boundary", help="acceptance boundary; defaults to the running slice")
     rw.add_argument("--paths", nargs="*", help="narrow a prospective review to these staged paths")
+    rw.add_argument("--author", dest="authors", action="append", metavar="FAMILY[,model=MODEL][,tool=ADAPTER]",
+                    help="who wrote the staged candidate, as you know it: a model family, or the adapter that declares "
+                         "one; again for each. A statement, recorded with who made it, not a measurement: a reviewer of "
+                         "a stated family is skipped, and with none stated no review is called independent")
     rw.add_argument("--commits", help="review landed work retrospectively; never authorizes a commit")
     rw.add_argument("--reviewer", metavar="ACTOR",
                     help="with --commits: a reviewer actor of the project's table reviews the range in place of the "
@@ -553,6 +559,18 @@ def build_parser(root=None, prog=None):
     rw.set_defaults(fn=cmd_review)
     rs = sub.add_parser("reviews", help="submitted reviews: state, slice, elapsed and verdict")
     rs.set_defaults(fn=cmd_reviews)
+    rr = sub.add_parser("reviewer", help="which reviewers are closed to this project's reviews; close one, or open it again")
+    rr.add_argument("action", nargs="?", choices=["status", "close", "open"], default="status",
+                    help="close: a review that comes to this reviewer stops there, and neither it nor one after it is "
+                         "called; open: a person takes that away")
+    rr.add_argument("name", nargs="?", help="close, open: the reviewer, by the name `polyctl reviewer` shows")
+    rr.add_argument("--why", help="close: the reason, printed by each review it stops")
+    rr.add_argument("--until", metavar="YYYY-MM-DD",
+                    help="close: the last day it is closed, that day included, by this machine's clock; it opens by itself "
+                         "as the next day begins (default: until a person opens it)")
+    rr.add_argument("--by", help="open: the person who opens it, never an agent or a role; close: who closes it")
+    rr.add_argument("--all", action="store_true", help="open: every closed reviewer, marks that cannot be read among them")
+    rr.set_defaults(fn=cmd_reviewer)
     cr = sub.add_parser("collect-review",
                         help="a person records a stand-in session's answer to polyctl's review request")
     cr.add_argument("nonce")
@@ -630,6 +648,9 @@ def build_parser(root=None, prog=None):
     ck.add_argument("--verify", action="store_true", help="run the quick gates first when the verification is stale")
     ck.add_argument("-p", "--profile", help="gate profile for --verify (default quick)")
     ck.add_argument("--review", help="grant only if the staged tree is the tree this submitted review pinned")
+    ck.add_argument("--author", dest="authors", action="append", metavar="FAMILY[,model=MODEL][,tool=ADAPTER]",
+                    help="who wrote the staged candidate, stated and recorded as polyctl review --author does, before the "
+                         "review and the waiver are judged against it")
     ck.add_argument("--by", help="person authorising a coordination-only commit (never an agent)")
     ck.add_argument("--ask", action="store_true",
                     help="with --by: show the coordination candidate and ask at this terminal before granting")

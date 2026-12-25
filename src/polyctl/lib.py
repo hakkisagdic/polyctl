@@ -16,6 +16,7 @@ UTF8 = "utf-8"    # every text file polyctl writes or reads; Windows would other
 HOME = os.path.expanduser("~")
 from . import settings  # noqa: E402  (reads HOME through this module, lazily)
 from . import language  # noqa: E402  (what polyctl writes into a project, in its language; what it reads, in any)
+from . import tiers  # noqa: E402  (which tier a reviewer stands in, and the names of a family)
 # Adapters ship with the package, but the documented install is still a git
 # clone plus an alias — both have to resolve. Look beside this module first, then
 # at the repository root, so neither path depends on the other existing.
@@ -292,12 +293,13 @@ def time_arg(unit=None):
 
 # ── config ────────────────────────────────────────────────────────────────────
 
-def linked_worktree_main(path):
+def linked_worktree_main(path, throwaway=False):
     """The main checkout's root when `path` is in a linked git worktree of a governed project, else None (ADMIN-FINDINGS-1).
 
     Reads only the `.git` pointer file and the worktree administration's `commondir` (no git child
     process), so startup stays free of subprocesses. A temporary throwaway worktree made by
-    `polyctl prove` (`polyctl-prove-*`) keeps its own isolated `.polyctl/` during the proof.
+    `polyctl prove` (`polyctl-prove-*`) keeps its own isolated `.polyctl/` during the proof; `throwaway` follows it too,
+    for what holds in the project being proven (REVIEWER-CLOSED).
     """
     if not path:
         return None
@@ -318,7 +320,7 @@ def linked_worktree_main(path):
         cur = parent
     if not wt_top:
         return None
-    if os.path.basename(os.path.dirname(wt_top)).startswith("polyctl-prove-"):
+    if not throwaway and os.path.basename(os.path.dirname(wt_top)).startswith("polyctl-prove-"):
         return None
     try:
         with open(os.path.join(wt_top, ".git"), encoding=UTF8, errors="replace") as fh:
@@ -1426,3 +1428,7 @@ _part("lib_pr", globals())
 _part("lib_events", globals())
 _part("lib_evidence", globals())
 _part("lib_next", globals())
+_part("lib_authors", globals())
+
+# The other names of a model family, where tiers compares families (FAB-4945).
+tiers.family_aliases = family_aliases
