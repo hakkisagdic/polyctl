@@ -336,6 +336,15 @@ def _snippet(template, exe, root, args):
     return re.sub(r"\{(exe|root|args)\}", lambda match: values[match.group(1)], str(template or ""))
 
 
+def _closed_flags(entry):
+    """The flags closing an access class that a registered `polyctl` entry gives its server, whole and in one order
+    (FAB-792). `polyctl mcp serve` takes a flag cut short, `--no-w`, so one written so counts."""
+    from .mcp import CLOSING_FLAGS
+    args = entry.get("args") if isinstance(entry, dict) else None
+    words = [word for word in args if isinstance(word, str) and len(word) > len("--no-")] if isinstance(args, list) else []
+    return [flag for flag in CLOSING_FLAGS.values() if any(flag.startswith(word) for word in words)]
+
+
 def register_mcp(root, agents, exe=None, ours=None, unwritten=None):
     """Register the polyctl MCP server for each agent, in the file its adapter declares.
 
@@ -343,6 +352,10 @@ def register_mcp(root, agents, exe=None, ours=None, unwritten=None):
     {agent: what happened}. A harness that keeps its servers in a user-level file
     gets the snippet its adapter declares, and the human decides. Each registration
     names the role its readers hold in this project, when they hold one (`registration_role`).
+
+    An entry that closes an access class, `--no-read` or `--no-write`, keeps it closed when it is written again: a person
+    restricted that server, and an init that wrote the entry anew would have served every tool from then on without
+    a word (FAB-792). polyctl itself closes none, so a file holding such a flag is not in `ours` and a person sees it.
 
     `ours`, a list when given, gets (path, the bytes a file holding polyctl's entry alone has) for each file a shipped
     adapter declares, as install_playbook's does (HARNESS-SEEN-OWN). One the harness's own `register` command wrote is
@@ -368,7 +381,8 @@ def register_mcp(root, agents, exe=None, ours=None, unwritten=None):
             except ValueError:
                 data = {}
         servers = data.setdefault(key, {})
-        entry = dict(server, **(extra or {}))
+        entry = dict(server, args=server["args"] + _closed_flags(servers.get("polyctl")))
+        entry.update(extra or {})
         if servers.get("polyctl") == entry:
             return "kept"
         servers["polyctl"] = entry

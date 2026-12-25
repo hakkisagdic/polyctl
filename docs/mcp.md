@@ -13,6 +13,7 @@ So `polyctl` also ships as an MCP server. Same protocol, same state, two doors.
 polyctl mcp serve                 # stdio MCP server
 polyctl mcp serve --role reviewer # the same, serving the reviewer's tools alone (see Roles)
 polyctl mcp serve --project all   # one server for every project in polyctl's project registry
+polyctl mcp serve --no-write      # read-only: no tool that writes to the project (see Capability gating)
 ```
 
 Register it the way your agent registers any stdio server:
@@ -67,7 +68,14 @@ has no `initialize` handshake (MCP-2026-2), and refuses a non-string or empty `p
 
 Each tool has an access class, which says what calling it does to the project: **read**
 changes nothing, **write** records something in its mailbox, decisions or ledgers, and
-**run** runs its gates.
+**run** runs its gates. A tool has one class, the widest thing any of its arguments does, so
+`polyctl_inbox`, which records what it showed, and `polyctl_fanout` write. A server can close a class or open it
+([Capability gating](#capability-gating), below).
+
+What a **read** may still leave on disk is no mail, decision or ledger row. As any `polyctl` command does, starting the
+server or calling one of these can record the name polyctl gives the project the first time it is seen
+(`.polyctl/project-key` and the project registry) and the session an `auto` role settled on (`.polyctl/sessions.json`), and
+measuring the staged candidate has git refresh its index and keep an unreferenced tree object.
 
 | Tool | Access | What it does |
 |---|---|---|
@@ -124,7 +132,8 @@ words with every word passed through `shlex.quote` after checking any caller-sup
 against the project registry's keys by exact match and holding any slice or question id to polyctl's id
 pattern (MCP-2026-2). When the server is
 started with `--role`, `prompts/list` and `prompts/get` serve only the prompts whose ordered tools
-are all in that role's tool set (MCP-2026-2). No resource, prompt or tool records an approval, a
+are all in that role's tool set (MCP-2026-2), and one that closes an access class serves none that calls a tool
+of that class: with `--no-write` that leaves `status` (FAB-792). No resource, prompt or tool records an approval, a
 `commit-ok`, a waiver, an answer or a `harness-seen`: a person's step comes back as the CLI command
 text only.
 
@@ -144,17 +153,36 @@ anything runs.
 
 ## Capability gating
 
-The server has three switches: `--allow-verify`, for the one tool that runs something, `--role`, for
-which tools a session is served at all ([Roles](#roles), below), and `--project all`, for serving
-every project in polyctl's project registry on one server.
+Each access class has a switch of its own, `--role` says which tools a session is served at all
+([Roles](#roles), below), and `--project all` serves every project in polyctl's project registry on one
+server.
+
+| Class | Without a flag | Switch |
+|---|---|---|
+| read | open | `--no-read` closes it: no tool, resource or prompt that reads, `polyctl_inbox` and `polyctl_fanout` among them |
+| write | open | `--no-write` closes it: no tool that writes, and no prompt that calls one |
+| run | closed | `--allow-verify` opens it: `polyctl_verify` |
 
 ```bash
-polyctl mcp serve                  # every tool but polyctl_verify
+polyctl mcp serve                  # every tool runs but polyctl_verify, which is listed and refused
 polyctl mcp serve --allow-verify   # polyctl_verify too: it runs the project's real gates
+polyctl mcp serve --no-write       # read-only: the eight read tools, the resources and the `status` prompt
+polyctl mcp config --no-write      # a client's config for that server
 ```
 
-Not built yet: grouping the tools by access and switching each group on by itself. No tool
-injects a prompt into another agent's session or grants authority: nudging stays with the
+*In polyctl since FAB-792: a server started with `--no-read` or `--no-write` neither lists nor runs a tool of
+the class it closes, nor lists `polyctl_verify` unless `--allow-verify` is given. Called by name anyway, a closed tool
+answers `isError: true`, naming the class and the flag, and nothing changes; so it is for a prompt and, with
+`--no-read`, a resource.* The classes and the role narrow each other: a tool is served when its role has it and its
+class is open. `--no-write --allow-verify` is not read-only, since a gate run records its verification. An unknown
+`--no-` flag stops the server before it answers, so a misspelt one never serves every tool.
+
+`polyctl init` closes no class. A registration that a person restricted stays restricted when `polyctl init` writes
+it again, and `polyctl uninstall` and `polyctl remove` take it as polyctl's own. Adding the flag is a change to harness
+configuration, which a person records as seen like any other
+([safety.md](safety.md#harness-configuration-an-agent-changed-waits-for-a-person)). A restart of the client applies it.
+
+No tool injects a prompt into another agent's session or grants authority: nudging stays with the
 watchdog, and commit authority with `polyctl commit-ok` (below).
 
 The invariants from [`safety.md`](safety.md) hold identically over MCP: no tool grants

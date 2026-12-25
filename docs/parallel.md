@@ -236,8 +236,11 @@ ones that may go, as a dry run until `--yes`.
 A worktree may go when its branch is merged into the default branch, when the board
 rejected the slice that owns it (`worktree: <path>` or `branch: <name>` on the item), or
 when its directory is already gone. It is never removed while it holds product changes
-nobody committed, a review in flight, or the command that is asking. Retiring one copies
-its `.polyctl/` state, review artefacts and the mailbox to `~/.polyctl/archive/<project>/`, keeps its branch tip
+nobody committed, a review in flight, or the command that is asking. The mailbox is no product
+under the name the project configured (`mailbox`) and no other: where that is not `agent-mail`,
+uncommitted files in an `agent-mail/` are changes that keep the worktree. Retiring one copies
+its `.polyctl/` state, review artefacts, the mailbox and a harness's own directory, such as
+`.claude/`, that holds uncommitted files to `~/.polyctl/archive/<project>/`, keeps its branch tip
 reachable as `refs/polyctl/archive/<branch>-<stamp>`, removes the worktree and the branch, and
 runs `git worktree prune` so no administrative file is left behind. `polyctl doctor` names the
 worktrees that may go, with their size on disk. A lane's worktree is listed there too, and

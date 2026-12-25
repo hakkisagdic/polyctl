@@ -15,7 +15,6 @@ where it stood; it is not importable on its own.
 
 # The defaults, from the settings registry (#74); the functions below read the values in force.
 ALARM_RED_AFTER = settings.default("alarms.red_after_minutes") * 60
-ALARM_RED_REPEAT = settings.default("alarms.red_repeat_hours") * 3600
 ALARM_RESET_AFTER = settings.default("alarms.reset_after_hours") * 3600
 
 
@@ -158,7 +157,7 @@ def alarm_touch(project, key, level, now=None, red_after=ALARM_RED_AFTER, title=
     """Calculate a raise of `key` at `level`; return (level to ring at, episode).
 
     An orange raised repeatedly for `red_after` seconds rings red. `red_due` on
-    the episode says whether a mail should go now (once per ALARM_RED_REPEAT).
+    the episode says whether a mail should go now (once per `alarms.red_repeat_hours`).
     ``persist=False`` runs the identical calculation against the current ledger
     without writing it, so watchdog explain can preview the live verdict safely.
 
@@ -1065,7 +1064,9 @@ def scheduler_hint():
 
 # ---- review scope ----------------------------------------------------------------
 
-COORDINATION_DIRS = (".polyctl/", "agent-mail/")      # and each shipped harness's own, from harness_dirs()
+# And each shipped harness's own, from harness_dirs(), and the configured reviews and mailbox: `agent-mail/` is one only
+# while it is the mailbox (FAB-5768).
+COORDINATION_DIRS = (".polyctl/",)
 
 
 def harness_dirs():

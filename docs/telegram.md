@@ -16,7 +16,8 @@ keyboard for the same mailbox, exactly as the MCP tools are.
 ```bash
 polyctl telegram setup      # the four steps, then the token, asked and not shown
 polyctl telegram test       # confirms the bot reaches you
-polyctl telegram install    # launchd job on macOS, long-polls for your replies
+polyctl telegram install    # launchd job on macOS, systemd user service on Linux: long-polls for your replies
+polyctl telegram status     # whether the poller runs
 ```
 
 The bot and its allowlist serve every project on the machine, so `polyctl telegram setup` prints its steps in
@@ -44,9 +45,36 @@ counts the old bot's updates; the same token keeps it.
 The chat allowlist is not optional. An inbound channel without one is an authority
 surface open to whoever finds the bot.
 
-The poller is a launchd job, and only macOS has launchd. On Linux and on Windows
-`polyctl telegram install`, `uninstall` and `status` refuse, and say what keeps `polyctl telegram poll`
-running there instead: a systemd user service, or Task Scheduler.
+### The poller on macOS, Linux and Windows
+
+On macOS the poller is a launchd job, `com.polyctl.telegram.<project>`.
+
+On Linux it is a systemd user service, `polyctl-telegram-<project>.service` in `~/.config/systemd/user/`, and
+nothing needs root. `polyctl telegram install` writes the unit, enables it, so that it starts when you log in,
+and starts it. The unit runs `polyctl telegram poll` by the absolute path of the program, with the PATH the
+watchdog's jobs get, and systemd starts it again ten seconds after it ends. The unit does not hold the bot's
+token, which stays in `~/.polyctl/telegram.json`. The poller's output goes to
+`~/.polyctl/telegram-<project>.log`.
+
+- Run install again after you update or move polyctl: it writes the unit anew and restarts the poller.
+- When a step of systemd's fails, or the poller does not run afterwards, install says what systemd
+  said, takes the service and its unit off again - an earlier install's too - and exits 1.
+- `polyctl telegram status` says whether the poller is running, installed but not running, or not installed,
+  or that no user systemd answers and why.
+- `polyctl telegram uninstall` stops the service and removes its unit and the link that starts it at login. It
+  leaves the bot's configuration and the log. `polyctl remove --yes` and `polyctl uninstall --yes` take the service
+  off too.
+- A user's manager runs only while that user is logged in. Install and status say so when it applies, and
+  `loginctl enable-linger` keeps the poller running after you log out.
+
+If you wrote a service of your own to run `polyctl telegram poll`, disable it before you install polyctl's: Telegram
+gives a bot's messages to one poller at a time.
+
+Where no user systemd answers - a container, WSL without systemd, a `su` or `sudo -u` shell - install
+writes nothing, says why, and prints the command for another service manager to keep running.
+
+On Windows `polyctl telegram install`, `uninstall` and `status` refuse: schedule `polyctl telegram poll` with Task
+Scheduler instead.
 
 *In polyctl since slice LEADS-SECRETS: the setup had a person put the token into a curl command line -
 on Windows a PowerShell one - to read their chat id, then echo the file into `~/.polyctl` and chmod it.
@@ -56,8 +84,11 @@ chats with it, and writes the file through its durable replace, 0600 from its cr
 is not the shape @BotFather gives is refused before it is put into a request. `polyctl telegram install`,
 `uninstall` and `status` refused on Windows alone, so on Linux install wrote into a
 `~/Library/LaunchAgents` that is not there and asked for launchctl, uninstall said it had removed the
-job, and status sent the person to install; they refuse wherever there is no launchd.
+job, and status sent the person to install; from that slice they refused wherever there is no launchd.
 `tests/test_leads_secrets.py`.*
+
+*In polyctl since FAB-791: the poller as a systemd user service on Linux, where `polyctl telegram install`,
+`uninstall` and `status` refused. `tests/test_linux_scheduler.py`.*
 
 *In polyctl since slice SECRETS-2: a new token kept the old bot's offset, and the poller asked the new bot
 for its updates from the old bot's number on. Telegram takes every update below the number asked from

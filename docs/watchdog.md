@@ -387,7 +387,7 @@ gone, `polyctl doctor` shows the watchdog running from its timer, and the doctor
 grace for a watchdog that came back is read from the timer's interval.*
 
 `polyctl remove --yes` takes the jobs off in its own process — the watchdog, the doctor and the
-telegram poller on macOS, the two timers on Linux, the two tasks on Windows — and checks each
+telegram poller on macOS and Linux, the watchdog and the doctor on Windows — and checks each
 is gone. While one is left, the removal stops with the project's state intact and names the job. Then it removes
 exactly the project's own files in `~/.polyctl/`: the names in one table the code that writes them
 shares, such as `heartbeat-<project>`, `watchdog-<project>.log` and `push-<project>.ok`, under

@@ -222,17 +222,22 @@ def _machine_jobs():
             found += [job for job in _installed_jobs(key) if job not in found]
         return found
     if _scheduler() == "systemd":
-        prefixes, units = tuple(f"polyctl-{job}-" for job in SYSTEMD_JOBS), set()
-        for directory in (_systemd_dir(), os.path.join(_systemd_dir(), "timers.target.wants")):
+        timers, poller, jobs = tuple(f"polyctl-{job}-" for job in SYSTEMD_JOBS), f"polyctl-{SYSTEMD_POLLER}-", set()
+        for directory in (_systemd_dir(), *(os.path.join(_systemd_dir(), f"{target}.target.wants")
+                                            for target in ("timers", "default"))):
             try:
                 names = os.listdir(directory)
             except OSError:
                 continue
-            units |= {name.rpartition(".")[0] for name in names
-                      if name.startswith(prefixes) and name.rpartition(".")[2] in ("service", "timer")}
+            for name in names:
+                unit, _, kind = name.rpartition(".")
+                if name.startswith(timers) and kind in ("service", "timer"):
+                    jobs.add(unit + ".timer")
+                elif name.startswith(poller) and kind == "service" and not _poller_of_another(name):
+                    jobs.add(name)
         for key in sorted(A.project_registry()):
-            units |= {name[:-len(".timer")] for _, name in _installed_jobs(key)}
-        return [("systemd timer", unit + ".timer") for unit in sorted(units)]
+            jobs |= {name for _, name in _installed_jobs(key)}
+        return [(_systemd_kind(name), name) for name in sorted(jobs)]
     try:
         names = os.listdir(os.path.dirname(_launchd_plist(LAUNCHD_NAMESPACE)))
     except OSError:
@@ -254,8 +259,8 @@ def _serves_polyctl(entry, root):
     skillkit.register_mcp writes {command: the polyctl it found, args: [-C, <root>, mcp, serve]}, followed by
     `--role <role>` when the registration names one (MCP-ROLES); an agent's own CLI, asked to register the
     same, keeps the command, and a polyctl run as `python -m polyctl` keeps its interpreter. So an entry is polyctl's when
-    its arguments end with `mcp serve` and nothing after it but polyctl's own options, `--role` and
-    `--allow-verify`, whatever its command is called: a server named `polyctl` whose program is another one
+    its arguments end with `mcp serve` and nothing after it but polyctl's own options, `--role`,
+    `--allow-verify` and the ones that close an access class (FAB-792), whatever its command is called: a server named `polyctl` whose program is another one
     called polyctl was taken for polyctl's on its name alone, and removed. And the `-C` right before `mcp serve` names
     this project, as every registration polyctl wrote does: one that serves another project, or any program whose
     arguments merely end in `mcp serve`, was taken with this project's and removed (LEADS-INSTALL). One polyctl
@@ -271,9 +276,10 @@ def _serves_polyctl(entry, root):
     named = os.path.join(root, os.path.expanduser(words[served[-1] - 1]))
     if os.path.normcase(os.path.realpath(named)) != os.path.normcase(os.path.realpath(root)):
         return False
+    from .mcp import ALLOW_RUN, CLOSING_FLAGS
     rest, index = words[served[-1] + 2:], 0
     while index < len(rest):
-        if rest[index] == "--allow-verify" or rest[index].startswith("--role="):
+        if rest[index] in (ALLOW_RUN, *CLOSING_FLAGS.values()) or rest[index].startswith("--role="):
             index += 1
         elif rest[index] == "--role" and index + 1 < len(rest):
             index += 2
@@ -506,8 +512,8 @@ def _uninstall_leaves(args, found):
         lines.append(f"the dead man's switch: {pinged} ping URL(s) stop being called with the jobs, and the "
                      "service behind them will alarm — pause the check there")
     if _scheduler() == "systemd":
-        lines.append("systemd: a unit you wrote to run polyctl stays; polyctl's own, the timers `polyctl watchdog install` wrote, "
-                     "are among the jobs above (LINUX-SCHEDULER)")
+        lines.append("systemd: a unit you wrote to run polyctl stays; polyctl's own, the timers `polyctl watchdog install` wrote "
+                     "and the service `polyctl telegram install` wrote, are among the jobs above (LINUX-SCHEDULER)")
     elif A.program_path("systemctl"):
         lines.append("systemd: polyctl schedules no unit of its own here (its jobs are launchd's or Task Scheduler's), "
                      "so a unit you wrote to run polyctl stays")

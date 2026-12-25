@@ -74,14 +74,15 @@ def test_every_polyctl_command_a_step_runs_is_one_the_parser_accepts():
                 ran.append(written)
                 assert _refusals(parser, words[1:]) == [], written
 
-    assert [written.split(" --")[0] for written in ran] == ["polyctl config set review.api_providers \"ci "
+    assert [written.split(" --")[0] for written in ran] == ["polyctl security-scan",
+                                                            "polyctl config set review.api_providers \"ci "
                                                             "$REVIEW_BASE_URL $REVIEW_KEY_ENV\"", "polyctl ci review"]
 
 
 def test_no_input_reaches_a_script_but_through_the_environment():
     scripts = _scripts(_text(ACTION))
 
-    assert len(scripts) == 3 and not [script for script in scripts if "${{" in script]
+    assert len(scripts) == 5 and not [script for script in scripts if "${{" in script]
 
 
 def test_every_step_that_runs_a_script_names_its_shell():
@@ -89,7 +90,7 @@ def test_every_step_that_runs_a_script_names_its_shell():
     steps = re.split(r"\n    - ", _text(ACTION).split("\n  steps:\n", 1)[1])
     runs = [step for step in steps if re.search(r"^\s*run:", step, re.M)]
 
-    assert len(runs) == 3 and all(re.search(r"^\s+shell: bash$", step, re.M) for step in runs)
+    assert len(runs) == 5 and all(re.search(r"^\s+shell: bash$", step, re.M) for step in runs)
 
 
 def test_the_key_is_named_by_an_input_and_never_given_as_one():
@@ -104,7 +105,8 @@ def test_every_input_and_output_is_documented_and_each_output_is_the_review_step
     inputs, outputs = _mapping(text, "inputs"), _mapping(text, "outputs")
 
     assert sorted(inputs) == sorted(["model", "base-url", "api-key-env", "reviewer-family", "author-family", "base",
-                                     "head", "boundary", "fail-on", "polyctl-version", "python-version"])
+                                     "head", "boundary", "fail-on", "polyctl-version", "python-version", "sarif-path",
+                                     "junit-path"])
     assert [name for name in list(inputs) + list(outputs) if f"`{name}`" not in doc] == []
     assert all(f"value: ${{{{ steps.review.outputs.{name} }}}}" in lines for name, lines in outputs.items())
     assert re.search(r"^\s+id: review$", text, re.M) and re.search(r"^  using: composite$", text, re.M)
@@ -139,7 +141,7 @@ def _bash():
     ("sometimes", {0: 2, 1: 2}),
 ])
 def test_fail_on_decides_what_the_review_s_exit_does_to_the_job(tmp_path, fail_on, exits):
-    review = _scripts(_text(ACTION))[-1]
+    review, = [script for script in _scripts(_text(ACTION)) if "polyctl ci review" in script]
     # The stand-in is a program named polyctl on Windows too, as the polyctl pip installs on a runner is (tests/standin.py).
     standin.program(tmp_path, "polyctl", "import os\nimport sys\nsys.exit(int(os.environ['STAND_IN_EXIT']))\n")
     for code, job in exits.items():
@@ -151,6 +153,56 @@ def test_fail_on_decides_what_the_review_s_exit_does_to_the_job(tmp_path, fail_o
 
         assert done.returncode == job, (fail_on, code, done.stderr)
 
+
+def _step(name):
+    """The lines of the action's step of that name."""
+    steps = re.split(r"\n    - name: ", _text(ACTION).split("\n  steps:\n", 1)[1])
+    step, = [step for step in steps if step.startswith(name + "\n")]
+    return [line.strip() for line in step.splitlines()]
+
+
+def test_the_scan_runs_only_when_a_report_is_asked_for_and_its_exit_waits_for_the_review():
+    text = _text(ACTION)
+    inputs = _mapping(text, "inputs")
+
+    assert all('default: ""' in inputs[name] and "required: false" in inputs[name] for name in ("sarif-path", "junit-path"))
+    assert "if: ${{ inputs.sarif-path != '' || inputs.junit-path != '' }}" in _step("Scan the checkout for secrets")
+    assert ("if: ${{ steps.scan.outputs.exit != '' && steps.scan.outputs.exit != '0' }}"
+            in _step("Fail on what the scan found"))
+    names = re.findall(r"^    - name: (.*)$", text, re.M)
+    assert names.index("Scan the checkout for secrets") < names.index("Review the change")
+    assert names[-1] == "Fail on what the scan found"
+
+
+@pytest.mark.skipif(not _bash(), reason="the action's steps are bash scripts, and there is no bash here to run one")
+@pytest.mark.parametrize("leak, exits", [(True, 1), (False, 0)])
+@pytest.mark.parametrize("asked", [("SARIF_PATH",), ("JUNIT_PATH",), ("SARIF_PATH", "JUNIT_PATH")])
+def test_the_scan_step_leaves_its_files_and_hands_its_exit_to_the_last_step(tmp_path, leak, exits, asked):
+    """polyctl itself runs here, as the step runs it, with paths a shell would split or expand were they in the script."""
+    checkout, out = tmp_path / "checkout", tmp_path / "out"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    (checkout / "app.py").write_text("KEY = '%s'\n" % ("AKIA" + "B" * 16 if leak else ""), encoding="utf-8")
+    standin.program(tmp_path / "bin", "polyctl",
+                    f"import sys\nsys.path.insert(0, {os.path.join(ROOT, 'src')!r})\n"
+                    "from polyctl import cli\nsys.exit(cli.main())\n")
+    paths = {"SARIF_PATH": "a $(touch hit) b.sarif", "JUNIT_PATH": "a `touch hit` b.xml"}
+    env = dict(os.environ, PATH=f"{tmp_path / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}", GITHUB_OUTPUT=str(out),
+               **{name: path if name in asked else "" for name, path in paths.items()})
+    scan, last = [next(script for script in _scripts(_text(ACTION)) if word in script)
+                  for word in ("security-scan --paths", "SCAN_EXIT")]
+
+    def run(script, **more):
+        return subprocess.run([_bash(), "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script], cwd=str(checkout),
+                              env=dict(env, **more), capture_output=True, text=True, encoding="utf-8")
+
+    done = run(scan)
+
+    assert done.returncode == 0, done.stderr
+    assert out.read_text(encoding="utf-8") == f"exit={exits}\n"
+    assert sorted(name for name in os.listdir(checkout) if name != ".polyctl") == sorted(
+        [".git", "app.py"] + [paths[name] for name in asked])
+    assert run(last, SCAN_EXIT="1").returncode == 1
 
 
 def test_every_action_the_composite_uses_is_pinned_to_a_commit():

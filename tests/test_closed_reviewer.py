@@ -23,6 +23,7 @@ from tests.test_catchup_ready import _catchup, _configure, _land, _legacy_waiver
 from tests.test_capability_matrix import _strict_config
 from tests.test_review_chain import _repo_with_change
 from tests.test_review_submit import _args, _submit
+from tests.test_spec_check import GOOD
 
 APPROVES = "print('VERDICT: APPROVED\\nBLOCKER: 0\\nHIGH: 0\\nMEDIUM: 0\\nLOW: 0')"
 FAILS = "raise SystemExit(17)"                     # a plain failure: the walk goes on to the next route
@@ -238,7 +239,10 @@ def _typed_enterprise(root):
     board = os.path.join(root, ".polyctl", "board.md")
     text = open(board, encoding="utf-8").read()
     open(board, "w", encoding="utf-8").write(
-        text.replace("## running\n", "## running\n- [S1] change · acceptance: it works · type: enterprise\n"))
+        text.replace("## running\n", "## running\n- [S1] change · acceptance: it works · type: enterprise"
+                     " · spec: .polyctl/S1-spec.md\n"))
+    # An enterprise row is reviewed only with a complete spec (FAB-5266).
+    open(os.path.join(root, ".polyctl", "S1-spec.md"), "w", encoding="utf-8").write(GOOD)
 
 
 def test_a_submitted_enterprise_review_says_which_second_reviewer_was_closed(project, reviewers, monkeypatch, capsys):

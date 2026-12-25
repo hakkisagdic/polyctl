@@ -192,6 +192,11 @@ def _configure(project, **settings):
     project.update(settings)
 
 
+def _ignore(root, pattern):
+    with open(os.path.join(root, ".git", "info", "exclude"), "a", encoding="utf-8") as fh:
+        fh.write(f"\n{pattern}\n")
+
+
 def _put(tree, rel, body):
     path = tree / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -225,8 +230,7 @@ def test_prune_archives_a_mailbox_that_is_a_link_inside_the_worktree_as_files(pr
     assert merged.exists() and _archive_hits(root, "worktree-*") == []
 
     # Once git ignores it nothing holds the worktree back.
-    with open(os.path.join(root, ".git", "info", "exclude"), "a", encoding="utf-8") as fh:
-        fh.write("\nmail-real/\n")
+    _ignore(root, "mail-real/")
     assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
 
     assert "done: archive agent-mail/ to " in capsys.readouterr().out
@@ -272,14 +276,100 @@ def test_prune_stops_before_a_folder_whose_archived_parent_holds_only_a_link_to_
     root = project["root"]
     merged = _merged(root, tmp_path)
     _configure(project, mailbox=".polyctl/mail")
-    _put(merged, "agent-mail/note.md", b"only behind the link\n")
+    _ignore(root, "mail-real/")          # an uncommitted change there would keep the worktree before any copy
+    _put(merged, "mail-real/note.md", b"only behind the link\n")
     (merged / ".polyctl").mkdir()
-    _link(merged / ".polyctl" / "mail", os.path.join("..", "agent-mail"))
+    _link(merged / ".polyctl" / "mail", os.path.join("..", "mail-real"))
 
     assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 1
 
     assert "stopped" in capsys.readouterr().out
-    assert (merged / "agent-mail" / "note.md").read_bytes() == b"only behind the link\n"
+    assert (merged / "mail-real" / "note.md").read_bytes() == b"only behind the link\n"
+
+
+def test_an_untracked_agent_mail_that_is_not_the_mailbox_keeps_the_worktree(project, tmp_path, capsys):
+    """FAB-5768: it passed the dirty check as the mailbox and went with the worktree, copied nowhere."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _configure(project, mailbox="post")
+    _put(merged, "agent-mail/draft.txt", b"nobody committed this\n")
+    _put(merged, "post/note.md", b"a message\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert "1 uncommitted product change(s)" in capsys.readouterr().out
+    assert (merged / "agent-mail" / "draft.txt").read_bytes() == b"nobody committed this\n"
+    assert _archive_hits(root, "worktree-*") == []
+
+    # What git ignores is no change, and the .gitignore polyctl writes names agent-mail/ whatever the mailbox is called.
+    _ignore(root, "agent-mail/")
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert not merged.exists()
+    assert _archived(root) == {"agent-mail/draft.txt": b"nobody committed this\n", "post/note.md": b"a message\n"}
+
+
+@pytest.mark.parametrize("path", [
+    ".claude/notes/plan.md",        # untracked, in a directory a harness keeps in the repository
+    ".claude/settings.json",        # tracked there, and changed since
+    "agent-mail",                   # a file where the mailbox directory is expected
+])
+def test_what_the_dirty_check_passes_over_is_archived(project, tmp_path, path):
+    root = project["root"]
+    _put(Path(root), ".claude/settings.json", b"{}\n")
+    _git(root, "add", "-f", ".claude/settings.json")
+    _git(root, "commit", "-q", "-m", "settings")
+    merged = _merged(root, tmp_path)
+    _put(merged, path, b"only in this worktree\n")
+    assert A.product_dirty(str(merged), project) == []
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists()
+    assert _archived(root)[path] == b"only in this worktree\n"
+
+
+def test_untracked_work_is_seen_whatever_git_is_told_to_show(project, tmp_path, capsys):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(root, "config", "status.showUntrackedFiles", "no")
+    _put(merged, ".claude/notes.md", b"only here\n")
+    _put(merged, "draft.txt", b"only here too\n")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert "1 uncommitted product change(s)" in capsys.readouterr().out and (merged / "draft.txt").exists()
+
+    (merged / "draft.txt").unlink()
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert not merged.exists() and _archived(root)[".claude/notes.md"] == b"only here\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs links and a FIFO")
+def test_a_harness_directory_that_is_a_link_is_archived_as_one_and_a_fifo_is_passed_over(project, tmp_path):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _put(tmp_path, "person/.credentials.json", b"a login\n")
+    os.symlink(tmp_path / "person", merged / ".claude")
+    _put(merged, ".codex/notes.md", b"only here\n")
+    os.mkfifo(merged / ".codex" / "pipe")
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists() and (tmp_path / "person" / ".credentials.json").exists()
+    [archive] = _archive_hits(root, "worktree-*")
+    assert os.path.islink(os.path.join(str(archive), ".claude"))
+    assert sorted(os.listdir(os.path.join(str(archive), ".codex"))) == ["notes.md"]
+
+
+def test_a_harness_directory_as_it_was_committed_is_not_archived(project, tmp_path):
+    root = project["root"]
+    _put(Path(root), ".claude/settings.json", b"{}\n")
+    _git(root, "add", "-f", ".claude/settings.json")
+    _git(root, "commit", "-q", "-m", "settings")
+    merged = _merged(root, tmp_path)
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+
+    assert not merged.exists() and _archive_hits(root, "worktree-*") == []
 
 
 def test_prune_says_which_review_folder_name_it_does_not_copy(project, tmp_path, capsys):

@@ -1066,14 +1066,6 @@ def _polyctl_hook_paths(root):
     return {role: os.path.join(inv["active_dir"], role) for role in _HOOK_ROLES}
 
 
-def _polyctl_hook_state(path):
-    """Compatibility classifier: marker-only files are foreign, old exact bodies legacy."""
-    role = os.path.basename(path)
-    if role not in _HOOK_ROLES:
-        return "foreign"
-    return _classify_hook(path, role)[0]
-
-
 def _active_hook_targets(inv):
     return {target["role"]: target for target in inv["targets"] if target["active"]}
 

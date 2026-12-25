@@ -10,6 +10,7 @@ from tests.test_commit_authority import (
     _git, _install_passing_gate, _repo_with_change, _review_args,
 )
 from tests import standin
+from tests.test_spec_check import GOOD
 
 
 def _reviewer(project, tmp_path):
@@ -22,10 +23,12 @@ def _reviewer(project, tmp_path):
     return dict(project, reviewer={"id": "r", "family": "x", "argv": [program, "{prompt}"]}), capture
 
 
-def _typed(project, kind):
+def _typed(project, kind, spec=GOOD):
+    # A typed feature or enterprise row is reviewed only with a complete spec (FAB-5266).
+    (Path(project["root"]) / ".polyctl" / "S1-spec.md").write_text(spec, encoding="utf-8")
     path = Path(project["root"]) / ".polyctl" / "board.md"
     path.write_text(
-        "# Board\n\n## running\n- [S1] change · acceptance: product change · type: " + kind
+        "# Board\n\n## running\n- [S1] change · acceptance: product change · spec: .polyctl/S1-spec.md · type: " + kind
         + "\n\n## queued\n\n## blocked\n\n## done\n", encoding="utf-8")
     return A.active_work_profile(project)
 
@@ -476,3 +479,129 @@ def test_nondefault_profile_cannot_leave_a_standin_request_to_collect_after_rety
     monkeypatch.setattr(cli, "_invoke_reviewer_chain", unavailable)
     monkeypatch.setattr(A, "write_review_request", unexpected)
     assert cli.cmd_review(cfg, _review_args()) == 3
+
+
+# ---- one `work_types` table and one board field for the gates and the spec check (FAB-5266) ----------------------
+
+def _row(project, notes, spec=GOOD):
+    _typed(project, "feature", spec)
+    path = Path(project["root"]) / ".polyctl" / "board.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("type: feature", notes), encoding="utf-8")
+
+
+def test_required_sections_live_in_the_table_every_command_reads(project, tmp_path, monkeypatch, capsys):
+    root = Path(project["root"])
+    _repo_with_change(str(root))
+    table = {"feature": {"required_sections": ["problem", "rollout"], "reviewer_families": 1}}
+    config = json.loads((root / ".polyctl" / "config.json").read_text(encoding="utf-8"))
+    (root / ".polyctl" / "config.json").write_text(json.dumps(dict(config, work_types=table)), encoding="utf-8")
+    _typed(project, "feature")
+    before = A.active_work_profile(project)
+    cfg, _ = _reviewer(dict(project, work_types=table), tmp_path)
+
+    # The weight is what it was, so evidence recorded under it still stands.
+    assert A.active_work_profile(cfg) == before and "required_sections" not in before
+    assert cli.main(["-C", str(root), "slice", "add", "S2", "next", "--acceptance", "works", "--type", "feature"]) == 0
+    assert cli.main(["-C", str(root), "spec", "check", "S1"]) == 1
+    assert "missing or empty section 'rollout'" in capsys.readouterr().out
+    assert _verify(cfg, tmp_path, monkeypatch) == 0
+    assert cli.cmd_review(cfg, _review_args()) == 1
+
+    _typed(cfg, "feature", GOOD + "\n## Rollout\nOne region at a time.\n")
+    assert cli.main(["-C", str(root), "spec", "check", "S1"]) == 0
+    assert cli.cmd_review(cfg, _review_args()) == 0
+    assert cli.cmd_commit_ok(cfg, SimpleNamespace(verify=False)) == 0
+    assert cli.cmd_commit_check(cfg, SimpleNamespace()) == 0
+
+
+@pytest.mark.parametrize("override", [
+    {"required_section": ["problem"]}, {"required_sections": "problem"}, {"required_sections": [False]},
+    {"required_sections": [" "]}, {"required_sections": None}, {"required_sections": ["problem"], "review": "none"},
+    {"required_sections": ["problem"], "size": "yes"}, {"required_sections": ["problem"], "size": False},
+])
+def test_gates_and_spec_check_refuse_the_same_invalid_table(project, capsys, override):
+    _typed(project, "feature")
+    cfg = dict(project, work_types={"feature": override})
+    with pytest.raises(ValueError):
+        A.active_work_profile(cfg)
+    assert _command(cfg, "spec", "check", "S1") == 1
+    assert "cannot check spec: " in capsys.readouterr().out
+    assert _command(cfg, "slice", "add", "S2", "next", "--acceptance", "works") == 2
+
+
+def test_a_feature_slice_that_names_no_spec_is_warned_and_reviewed(project, tmp_path, capsys):
+    root = Path(project["root"])
+    _repo_with_change(str(root))
+    cfg, _ = _reviewer(project, tmp_path)
+    (root / ".polyctl" / "board.md").write_text("# Board\n\n## running\n\n## queued\n", encoding="utf-8")
+    assert _command(project, "slice", "add", "S7", "store", "--acceptance", "works") == 0
+    assert _command(project, "slice", "start", "S7") == 0
+    capsys.readouterr()
+    assert cli.cmd_review(cfg, _review_args()) == 0
+    out = capsys.readouterr().out
+    assert "spec S7 (feature): WARN" in out and "docs/specs/S7.md" in out
+
+    # A broken table is not a missing spec, and an explicit check still fails.
+    broken = dict(cfg, work_types={"feature": {"required_sections": "problem"}})
+    assert cli._review_spec_check(broken, A.running_slice(str(root))) == 1
+    assert _command(project, "spec", "check", "S7") == 1
+
+
+@pytest.mark.parametrize("kind", ["feature", "enterprise"])
+def test_a_slice_added_with_a_type_has_its_spec_checked_before_review(project, monkeypatch, capsys, kind):
+    root = Path(project["root"])
+    if kind == "feature":                       # an enterprise slice needs one; a feature's is checked once it is there
+        (root / "docs" / "specs").mkdir(parents=True)
+        (root / "docs" / "specs" / "S7.md").write_text("# incomplete\n", encoding="utf-8")
+    _repo_with_change(str(root))
+    (root / ".polyctl" / "board.md").write_text("# Board\n\n## running\n\n## queued\n", encoding="utf-8")
+    assert _command(project, "slice", "add", "S7", "store", "--acceptance", "works", "--type", kind) == 0
+    assert _command(project, "slice", "start", "S7") == 0
+    monkeypatch.setattr(A, "hold_unseen_routes", lambda *args: pytest.fail("reviewer preparation reached"))
+    monkeypatch.setattr(cli, "_claim_review_id", lambda *args: pytest.fail("review state written"))
+    capsys.readouterr()
+    for words in (["review"], ["review", "submit"]):
+        assert _command(project, *words) == 1
+        out = capsys.readouterr().out
+        assert f"spec S7 ({kind}): FAIL" in out
+
+
+@pytest.mark.parametrize("kind", sorted(A.WORK_TYPE_PROFILES))
+def test_a_row_with_the_old_field_keeps_its_spec_check_and_its_gates(project, capsys, kind):
+    _row(project, f"work-type: {kind}", "# incomplete\n")
+    feature = A.work_type_profile(project)
+
+    assert A.active_work_profile(project) == feature      # what verify, review and commit-ok read of it before
+    assert cli._review_spec_check(project, A.running_slice(project["root"])) == (kind in ("feature", "enterprise"))
+    assert f"spec S1 ({kind}): " in capsys.readouterr().out
+
+    # `slice edit` leaves the row one field, and with it the type's own gates.
+    assert _command(project, "slice", "edit", "S1", "--type", kind) == 0
+    [item] = A.board(project["root"])["running"]
+    assert item["notes"]["type"] == kind and "work-type" not in item["notes"]
+    assert A.active_work_profile(project)["type"] == kind
+
+
+@pytest.mark.parametrize("notes", ["type: bugfix · work-type: enterprise", "work-type: poc · type: feature"])
+def test_a_row_with_two_types_is_refused_until_it_names_one(project, tmp_path, monkeypatch, capsys, notes):
+    _repo_with_change(project["root"])
+    _row(project, notes)
+    cfg, _ = _reviewer(project, tmp_path)
+    monkeypatch.setattr(A, "hold_unseen_routes", lambda *args: pytest.fail("reviewer preparation reached"))
+
+    # Lighter types only warn; two types on one row stop, whichever of them is lighter.
+    assert _command(cfg, "spec", "check", "S1") == 1
+    assert "keep the right one as type: and remove work-type:" in capsys.readouterr().out
+    assert _verify(cfg, tmp_path, monkeypatch) == 2
+    assert cli.cmd_review(cfg, _review_args()) == 1
+    assert _command(cfg, "review", "submit") == 2
+    assert cli.cmd_commit_ok(cfg, SimpleNamespace(verify=False)) != 0
+    assert cli.cmd_commit_check(cfg, SimpleNamespace()) == 1
+    assert "remove work-type:" in capsys.readouterr().out
+
+    assert _command(cfg, "slice", "edit", "S1", "--type", "feature") == 0
+    assert _command(cfg, "spec", "check", "S1") == 0
+
+    _row(project, "type: feature · work-type: feature")
+    assert _command(cfg, "spec", "check", "S1") == 0
+    assert A.active_work_profile(cfg)["type"] == "feature"

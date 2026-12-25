@@ -104,8 +104,8 @@ written as `[redacted:<rule>]` ([safety.md](safety.md#7b-what-polyctl-writes-is-
   a person adds, under `~/.polyctl/adapters/`.
 
 **Scheduled jobs:** `polyctl watchdog install` and `polyctl telegram install` add launchd jobs on macOS, whose
-files sit in `~/Library/LaunchAgents`; on Linux the watchdog and the doctor are systemd user units, in
-`~/.config/systemd/user`; on Windows the watchdog is a Task Scheduler task. `polyctl uninstall` takes off
+files sit in `~/Library/LaunchAgents`; on Linux the watchdog, the doctor and the Telegram poller are systemd user
+units, in `~/.config/systemd/user`; on Windows the watchdog is a Task Scheduler task. `polyctl uninstall` takes off
 every one of them that is polyctl's ([getting-started.md](getting-started.md)).
 
 The stores are bounded (`retention.observation_kb`, `retention.evidence_keep`, `polyctl prune`), and
@@ -119,7 +119,7 @@ Only these, each once someone has set it up; take the setup away and it stops.
 | Feature | Set up with | Talks to | What goes out |
 |---|---|---|---|
 | E-mail, the red alarm | `polyctl email setup` | formsubmit.co, or your own SMTP server | an alarm's title and text, and the project's name ([alarms.md](alarms.md)) |
-| Telegram | `polyctl telegram setup`, and `polyctl telegram install` for the poller on macOS | Telegram's bot API | which chats wrote to the bot, asked once by `polyctl telegram setup` with the token you gave it; alarms and notices, blocked reports, the questions `polyctl ask` poses, `polyctl handoff`'s summary, and the answers to `/status`, `/board`, `/credits`, `/notices`, `/fleet` and `/decisions` as those commands print them; the poller fetches the messages sent from the chats you allowed ([telegram.md](telegram.md)) |
+| Telegram | `polyctl telegram setup`, and `polyctl telegram install` for the poller on macOS and Linux | Telegram's bot API | which chats wrote to the bot, asked once by `polyctl telegram setup` with the token you gave it; alarms and notices, blocked reports, the questions `polyctl ask` poses, `polyctl handoff`'s summary, and the answers to `/status`, `/board`, `/credits`, `/notices`, `/fleet` and `/decisions` as those commands print them; the poller fetches the messages sent from the chats you allowed ([telegram.md](telegram.md)) |
 | ntfy | `polyctl ntfy setup --topic-url <url> [--token-env NAME]` | the topic URL you give it (ntfy.sh or your own ntfy server) | one HTTP POST per watchdog alert or courtesy line to the phone (and `polyctl ntfy test`), carrying the same text Telegram gets, a `Priority` header from the alarm level (`urgent` for red, `high` for orange, `default` for the rest), and `Authorization: Bearer <token>` when an access token was set; nothing comes back in ([alarms.md](alarms.md)) |
 | Dead man's switch | `polyctl pings setup` | the address you give it | one request a watchdog or doctor cycle, carrying nothing ([alarms.md](alarms.md)) |
 | A backup or the mail store on a remote | `polyctl backup --to remote:<name>`, `mail.sync_repo` | GitHub, asked through your `gh` whether the repository is private, then that remote through git | the governance files, or the mail records, scanned for credentials first; nothing unless the host says the repository is private. With `mail.sync_repo` set, each `polyctl doctor` run also asks the remote how far its copy is, and GitHub whether it is still private ([recovery.md](recovery.md), [messaging.md](messaging.md)) |

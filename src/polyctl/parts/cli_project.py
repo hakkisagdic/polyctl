@@ -742,7 +742,9 @@ def cmd_init(cfg, args):
         put(".polyctl/ledger/.gitkeep", "")
     put(".polyctl/decisions/.gitkeep", "")
     put("semantic-review/.gitkeep", "")
-    put("agent-mail/README.md", language.text(runtime_cfg, "init.mail-readme"))
+    # In the project's own mailbox: under another name it is an untracked product file `commit-ok` refuses (FAB-5768).
+    box = A._archive_part(runtime_cfg.get("mailbox", "agent-mail"), "mailbox")[0] or "agent-mail"
+    put(f"{box}/README.md", language.text(runtime_cfg, "init.mail-readme"))
 
     gi = os.path.join(root, ".gitignore")
     # Read only as the project's own file: a FIFO there held init for as long as its writer liked, and a link was read
@@ -1495,10 +1497,23 @@ def cmd_spec(cfg, args):
 
 
 def _review_spec_check(cfg, item):
-    """Legacy untyped slices keep their existing boundary contract (AIDLC-2)."""
-    if not item or not any(key in (item.get("notes") or {}) for key in ("work-type", "spec")):
+    """Legacy untyped slices keep their existing boundary contract (AIDLC-2).
+
+    `type:` is the field `slice add` writes; only `work-type:` was read here, so a slice it added reached review with
+    its spec unread (FAB-5266).
+    """
+    notes = (item or {}).get("notes") or {}
+    if not any(key in notes for key in ("type", "work-type", "spec")):
         return 0
-    return _show_spec_check(specs.check(cfg, item))
+    result = specs.check(cfg, item)
+    if result.get("undeclared") and result["work_type"] == "feature" and "work-type" not in notes:
+        # `slice add` writes `type: feature` when nobody named a type, so every board is full of such rows: one that
+        # points at no spec, and has none at the default path, is told so and reviewed as before (FAB-5266).
+        print(A.shown_text(f"spec {result['slice']} (feature): WARN"))
+        print("  " + A.shown_text(f"no spec to check; write docs/specs/{result['slice']}.md or name one with spec: "
+                                 "on the board row, and it is checked before review"))
+        return 0
+    return _show_spec_check(result)
 
 
 def _slice_refused(problem):
@@ -1919,7 +1934,7 @@ def _slice_edit(cfg, args, edit):
         A.recorded_opt_in(cfg["root"], A.slice_type_setting(item["id"]))
     except Exception as exc:
         return _slice_unreadable(f"{type(exc).__name__}: {' '.join(str(exc).split())}")
-    edit.move(item["id"], state, {"type": args.type})
+    edit.move(item["id"], state, {"type": args.type, "work-type": None})      # one field (FAB-5266)
     edit.write()
     try:
         A.record_opt_in(cfg["root"], A.slice_type_setting(item["id"]), args.type, role or "polyctl")

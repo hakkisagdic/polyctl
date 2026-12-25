@@ -2,16 +2,38 @@
 # polyctl: nothing leaves this machine untested. Twice a push carried
 # a test without its implementation; this is the mechanical answer.
 #
+# The refs being pushed come on standard input, once. The x keeps the newline $(...) would drop, so the
+# program below is handed the bytes git wrote.
+input=$(cat; printf x)
+input=${input%x}
+# core.hooksPath is this repository's own, so a hook the machine runs for every push is not run here. The program
+# `git config hooks.privateScan` names takes its place: it runs first, as git would run it, and what it refuses is
+# not pushed. A key that names no program refuses too: a scan that cannot run has passed nothing (FAB-2068).
+scan=$(git config --path --get hooks.privateScan)
+case $? in
+  0)
+    case $scan in */*|*\\*) ;; *) scan=./$scan ;; esac
+    if [ ! -f "$scan" ] || [ ! -x "$scan" ]; then
+      echo "pre-push: hooks.privateScan names no program that can run: $scan; push refused" >&2
+      exit 1
+    fi
+    if ! printf '%s' "$input" | "$scan" "$@"; then
+      echo "pre-push: the program hooks.privateScan names refused; push refused" >&2
+      exit 1
+    fi ;;
+  1) ;;
+  *) echo "pre-push: git cannot read hooks.privateScan; push refused" >&2
+     exit 1 ;;
+esac
 # Git exports GIT_DIR (and friends) to hooks. Left in the environment, every git
 # command the tests run — `git init` in a temp dir, `git commit` in a fixture —
 # operates on THIS repository instead: six junk commits landed on main and the
 # repository's config flipped to bare=true before this line existed.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
 cd "$(git rev-parse --show-toplevel)" || exit 1
-# The refs being pushed come on standard input, once. Read them before choosing a Python:
-# a push that only deletes refs carries no commit, so there is nothing to install pytest for,
-# let alone run the suite for.
-refs=$(cat)
+# Look at the refs before choosing a Python: a push that only deletes refs carries no commit, so
+# there is nothing to install pytest for, let alone run the suite for.
+refs=$(printf '%s' "$input")
 # Every deletion line names the zero sha as its local sha. When that is true of all of them,
 # the push removes refs and touches no code; exit without spending the half hour.
 if [ -n "$refs" ]; then

@@ -12,7 +12,8 @@ was written over the first.
 
 polyctl asks for the bot token at the terminal and does not show it, finds the chats that wrote to the bot with it, and
 writes ~/.polyctl/telegram.json itself, 0600 from its creation; a script names the variable that holds the token. The
-poller's commands refuse wherever there is no launchd, and say what keeps it running there. `polyctl pings` shows where
+poller's commands refuse where there is neither launchd nor systemd, and say what keeps it running there (Linux's
+service is in tests/test_linux_scheduler.py, FAB-791). `polyctl pings` shows where
 the pings go and the last four characters. A header in `.polyctl/a2a-agents.json` names the variable that holds its value,
 and a credential written out there is refused. A handoff takes a name no mail had. Nothing here reaches Telegram, a
 health check or an agent: every request is faked.
@@ -204,13 +205,12 @@ def test_what_telegram_refuses_is_said_without_the_token(project, conf, monkeypa
     assert TOKEN not in out and not conf.exists()
 
 
-# ---- the poller: a launchd job, refused wherever there is no launchd --------------------------------------------
+# ---- the poller: refused where polyctl schedules none --------------------------------------------
 
 @pytest.mark.parametrize("scheduler, said", [
-    ("systemd", "Linux does not have; keep `polyctl telegram poll` running as a systemd user service instead"),
     ("schtasks", "Windows does not have; schedule `polyctl telegram poll` with Task Scheduler instead"),
 ])
-def test_the_poller_is_refused_wherever_there_is_no_launchd(project, monkeypatch, capsys, scheduler, said):
+def test_the_poller_is_refused_where_there_is_neither_launchd_nor_systemd(project, monkeypatch, capsys, scheduler, said):
     monkeypatch.setattr(cli, "_scheduler", lambda: scheduler)
     monkeypatch.setattr(A, "_run_program", lambda argv, *args, **kwargs: pytest.fail(f"{argv[0]} was asked"))
     monkeypatch.setattr(telegram, "config", lambda: {"token": TOKEN, "chats": ["42"]})

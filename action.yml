@@ -54,6 +54,16 @@ inputs:
     description: The Python that runs polyctl.
     required: false
     default: "3.12"
+  sarif-path:
+    description: >-
+      Where to write a secret scan of the checkout as SARIF 2.1.0. With this or junit-path set, polyctl security-scan
+      runs, and what it finds fails the job after the review, whatever fail-on says. Empty writes none.
+    required: false
+    default: ""
+  junit-path:
+    description: Where to write the same scan as JUnit XML. Empty writes none.
+    required: false
+    default: ""
 
 outputs:
   verdict:
@@ -89,6 +99,20 @@ runs:
         PINNED_POLYCTL_VERSION: ${{ inputs.polyctl-version }}
       run: python -m pip install --disable-pip-version-check "polyctl==$PINNED_POLYCTL_VERSION"
 
+    # Before the review, whose record in the checkout may quote what the change removed; its exit waits for the last
+    # step, so a finding neither stops the review nor changes what it says.
+    - name: Scan the checkout for secrets
+      id: scan
+      if: ${{ inputs.sarif-path != '' || inputs.junit-path != '' }}
+      shell: bash
+      env:
+        SARIF_PATH: ${{ inputs.sarif-path }}
+        JUNIT_PATH: ${{ inputs.junit-path }}
+      run: |
+        code=0
+        polyctl security-scan --paths . ${SARIF_PATH:+"--sarif=$SARIF_PATH"} ${JUNIT_PATH:+"--junit=$JUNIT_PATH"} || code=$?
+        echo "exit=$code" >> "$GITHUB_OUTPUT"
+
     - name: Name the review provider
       shell: bash
       env:
@@ -121,3 +145,12 @@ runs:
           never) exit 0 ;;
           *) echo "fail-on is $FAIL_ON; it takes needs-changes, no-verdict or never" >&2; exit 2 ;;
         esac
+
+    - name: Fail on what the scan found
+      if: ${{ steps.scan.outputs.exit != '' && steps.scan.outputs.exit != '0' }}
+      shell: bash
+      env:
+        SCAN_EXIT: ${{ steps.scan.outputs.exit }}
+      run: |
+        echo "polyctl security-scan ended with exit $SCAN_EXIT; its step above says why" >&2
+        exit "$SCAN_EXIT"

@@ -74,6 +74,7 @@ text reaches the reviewer, so use it only where you would show that text to the 
 | `fail-on` | `needs-changes` (default): NEEDS_CHANGES or no verdict fails the job; `no-verdict`: only no verdict does; `never` |
 | `polyctl-version` | the polyctl release installed from PyPI; one that has `polyctl ci review` |
 | `python-version` | the Python that runs polyctl, 3.12 by default |
+| `sarif-path`, `junit-path` | where to write a [secret scan](#secret-scan-reports) of the checkout as SARIF 2.1.0 and as JUnit XML; both empty by default, and then nothing is scanned |
 
 | output | |
 |---|---|
@@ -98,9 +99,44 @@ polyctl's client waits ten minutes for the answer, and `review_timeout` (900 sec
 give the job's `timeout-minutes` room for both and for the install. A repository that keeps an
 `.polyctl/config.json` has its own `review_timeout` and `review.context_bytes` read from there.
 
+## Secret scan reports
+
+With `sarif-path` or `junit-path` set, the action also runs `polyctl security-scan --paths .` and writes what it finds
+as SARIF 2.1.0, the format GitHub code scanning reads, or as JUnit XML, which most CI test reports do. It reads the
+whole checkout, not only the pull request's change, before the review writes its own record there. A finding, or a
+scan that failed, fails the job once the review is done, whatever `fail-on` says; the review and its outputs
+are what they are without the scan. The files are written before the job fails, so what uploads them runs after a
+failure too, wherever there is a file: a scan that failed itself writes none.
+
+```yaml
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      # the checkout and the action as above, with this added under `with:`
+      #     sarif-path: polyctl.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && hashFiles('polyctl.sarif') != '' }}
+        with:
+          sarif_file: polyctl.sarif
+```
+
+Any CI can have the files without the action:
+
+```bash
+polyctl security-scan --paths . --sarif polyctl.sarif --junit polyctl.xml
+```
+
+Nothing is staged in CI, so name what to scan: without `--paths` the command reads the staged index. The files
+hold the masked match and a fingerprint, never the text that matched, and a file's path has `REDACTED` where it
+reads as a secret itself. The fingerprint is a plain SHA-256, cut short, of the place and the match, without the
+match for an identity number; set `POLYCTL_SECURITY_SALT` from a secret to have it keyed. In JUnit each finding is a
+failed test case, and a scan that found nothing is one case that passed. The two options, and so the two inputs, need
+a polyctl release after 0.8.2.
+
 ## `polyctl ci review`
 
-The action is three commands, and any CI can run them:
+The review is three commands, and any CI can run them:
 
 ```bash
 pip install polyctl

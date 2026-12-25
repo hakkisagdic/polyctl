@@ -5,7 +5,8 @@ machine does not have: the install failed there, and the watchdog ran only when 
 job is now a oneshot service and a timer in ~/.config/systemd/user, started at once and then every
 interval as the launchd job's RunAtLoad and StartInterval start it, enabled with `systemctl --user`
 by argument vector. Where no user systemd answers - a container, WSL without systemd, a `su` shell -
-nothing is written, and install says why and what would run the jobs instead.
+nothing is written, and install says why and what would run the jobs instead. The phone channel's poller, which
+`polyctl telegram install` refused to schedule here, is a service with no timer (FAB-791).
 
 The units are written into a scratch home and read back here, and `systemctl` and `loginctl` are
 fake executables first on PATH that keep what they were asked in a file, so every call is the real
@@ -15,13 +16,14 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from polyctl import cli, lib as A, watchdog as W
+from polyctl import cli, lib as A, telegram, watchdog as W
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake systemctl is a POSIX executable; Windows "
                                                           "schedules the watchdog with Task Scheduler")
@@ -54,7 +56,15 @@ if args[:1] != ["--user"]:
 if not state["reachable"]:
     done(1, err="Failed to connect to bus: No medium found")
 verb, units = args[1], [word for word in args[2:] if not word.startswith("--")]
-wants = os.path.join(UNITS, "timers.target.wants")
+
+
+def link(unit):
+    target = "timers" if unit.endswith(".timer") else "default"
+    return os.path.join(UNITS, f"{target}.target.wants", unit)
+
+
+if verb in state.get("fails", {}):                  # a step that systemd refuses, and what it says of it
+    done(1, err=state["fails"][verb])
 if verb == "show":
     done(0, out="Version=255")
 if verb == "daemon-reload":
@@ -65,9 +75,9 @@ if verb == "enable":
     for unit in units:
         if unit not in state["loaded"]:
             done(1, err=f"Failed to enable unit: Unit file {unit} does not exist.")
-        os.makedirs(wants, exist_ok=True)
-        if not os.path.lexists(os.path.join(wants, unit)):
-            os.symlink(os.path.join(UNITS, unit), os.path.join(wants, unit))
+        os.makedirs(os.path.dirname(link(unit)), exist_ok=True)
+        if not os.path.lexists(link(unit)):
+            os.symlink(os.path.join(UNITS, unit), link(unit))
         state["enabled"] = sorted(set(state["enabled"]) | {unit})
     done(0, err="Created symlink.")
 if verb == "restart":
@@ -79,8 +89,8 @@ if verb in ("disable", "stop"):
     if missing:
         done(1, err=f"Failed to disable unit: Unit file {missing[0]} does not exist.")
     for unit in units:
-        if verb == "disable" and os.path.lexists(os.path.join(wants, unit)):
-            os.remove(os.path.join(wants, unit))
+        if verb == "disable" and os.path.lexists(link(unit)):
+            os.remove(link(unit))
         state["enabled"] = [name for name in state["enabled"] if verb == "stop" or name != unit]
         if (verb == "stop" or "--now" in args) and unit not in state["stuck"]:
             state["active"] = [name for name in state["active"] if name != unit]
@@ -474,6 +484,301 @@ def test_uninstall_takes_every_unit_in_aos_namespace_and_no_other(project, tmp_p
     assert (units / "backup.timer").exists()
     leaves = cli._uninstall_leaves(SimpleNamespace(purge=False), {"kind": None, "where": "/x", "remove": None})
     assert "systemd: a unit you wrote to run polyctl stays" in "\n".join(leaves)
+
+
+# ---- the phone channel's poller: a service with no timer (FAB-791) ------------------------------
+
+TOKEN = "123456:the-bot-token_AAAA"
+
+
+@pytest.fixture
+def poller(project, tmp_path, monkeypatch, capsys):
+    """What `polyctl telegram <action>` exits with and prints on that Linux, with a bot set up; its unit's name and file."""
+    conf = tmp_path / "home" / ".polyctl" / "telegram.json"
+    monkeypatch.setattr(telegram, "CONF", str(conf))
+    monkeypatch.setattr(telegram, "api", lambda *args, **kwargs: pytest.fail("Telegram was asked"))
+    telegram.save(TOKEN, ["42"])
+    capsys.readouterr()
+
+    def run(action):
+        code = cli.cmd_telegram(project, SimpleNamespace(action=action, once=False))
+        return code, _plain(capsys)
+
+    run.conf = conf
+    run.name = f"polyctl-telegram-{A.project_key(project['root']).lower()}.service"
+    run.units = Path(A.HOME) / ".config" / "systemd" / "user"
+    run.unit, run.link = run.units / run.name, run.units / "default.target.wants" / run.name
+    return run
+
+
+def _poller_line(out):
+    (line,) = [line for line in out.split("\n") if line.startswith("poller ")]
+    return line[len("poller"):].strip()
+
+
+def test_the_poller_is_installed_as_a_user_service_that_runs_and_is_started_at_login(project, tmp_path, monkeypatch,
+                                                                                      poller):
+    fake = _systemd(tmp_path, monkeypatch)
+
+    code, out = poller("install")
+
+    assert code == 0 and f"installed {poller.name}" in out and cli.TELEGRAM_LINGER_ADVICE in out
+    assert fake()["calls"] == [["--user", "show", "--property=Version"], ["--user", "daemon-reload"],
+                               ["--user", "enable", poller.name], ["--user", "restart", poller.name],
+                               ["--user", "is-active", poller.name]]
+    assert fake()["active"] == fake()["enabled"] == [poller.name] and poller.link.is_symlink()
+    assert sorted(os.listdir(poller.units)) == ["default.target.wants", poller.name]       # no timer, no other file
+    service = _directives(poller.unit.read_text(encoding="utf-8"))
+    words = _systemd_words(service["ExecStart"][0])
+    assert words == [*PROGRAMS["polyctl"], "-C", project["root"], "telegram", "poll"] and os.path.isabs(words[0])
+    assert _systemd_words(service["Environment"][0], expand=False) == [f"PATH={fake.path}"]
+    log = os.path.join(A.HOME, ".polyctl", f"telegram-{A.project_key(project['root']).lower()}.log")
+    assert service["StandardOutput"] == service["StandardError"] == [f"append:{log}"]
+    assert service["Restart"] == ["always"] and service["Type"] == ["exec"]
+    assert service["WantedBy"] == ["default.target"]
+    assert not (Path(A.HOME) / "Library").exists()
+    assert _poller_line(poller("status")[1]) == f"running — {cli.TELEGRAM_LINGER_ADVICE}"
+
+
+def test_the_pollers_unit_holds_no_token_and_leaves_the_file_that_does_as_it_was(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch)
+    before = poller.conf.read_bytes()
+
+    code, out = poller("install")
+
+    assert code == 0 and poller.unit.is_file()
+    held = [path for path in Path(A.HOME).rglob("*") if path.is_file() and TOKEN.encode() in path.read_bytes()]
+    assert held == [poller.conf] and poller.conf.read_bytes() == before
+    assert poller.conf.stat().st_mode & 0o777 == 0o600
+    assert TOKEN not in out and TOKEN not in json.dumps(fake()["calls"])
+
+
+def test_the_program_and_the_paths_of_the_poller_reach_systemd_as_they_are(project, tmp_path, monkeypatch, poller):
+    """A program's path is never expanded as a variable, so its `$` is not doubled as an argument's is: systemd-analyze
+    finds no program at a path whose `$` is."""
+    _systemd(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "_scheduled_argv", lambda *entry: ["/opt/a $b 100%h/polyctl", "$HOME/%n x"])
+    root = tmp_path / "my $PROJ 50%"
+    root.mkdir()
+    monkeypatch.setattr(A, "project_file_name", lambda what, key: "tele gram 5%h.log")
+    project["root"] = str(root)
+    code = cli.cmd_telegram(project, SimpleNamespace(action="install", once=False))
+
+    assert code == 0
+    (unit,) = poller.units.glob("polyctl-telegram-*.service")
+    service = _directives(unit.read_text(encoding="utf-8"))
+    program, rest = service["ExecStart"][0].split('" "', 1)
+    assert program == '"/opt/a $b 100%%h/polyctl'
+    assert _systemd_words('"' + rest) == ["$HOME/%n x", "-C", str(root), "telegram", "poll"]
+    assert service["StandardOutput"] == [f"append:{A.HOME}/.polyctl/tele gram 5%%h.log"]
+    assert service["Description"] == [f"polyctl telegram poller for {str(root).replace('%', '%%')}"]
+
+
+def test_a_second_install_writes_the_same_unit_and_restarts_the_poller(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch, linger="yes")
+    assert poller("install")[0] == 0
+    first, files = poller.unit.read_bytes(), sorted(os.listdir(poller.units))
+    fake.change(calls=[])
+
+    code, out = poller("install")
+
+    assert code == 0 and f"installed {poller.name}" in out and cli.TELEGRAM_LINGER_ADVICE not in out
+    assert poller.unit.read_bytes() == first and sorted(os.listdir(poller.units)) == files
+    assert ["--user", "restart", poller.name] in fake()["calls"]
+    assert fake()["active"] == fake()["enabled"] == [poller.name]
+    assert _poller_line(poller("status")[1]) == "running"
+
+
+@pytest.mark.parametrize("step, said", [("daemon-reload", "Failed to reload daemon: Access denied"),
+                                        ("enable", "Failed to enable unit: Read-only file system"),
+                                        ("restart", "Job for the poller failed.")])
+@pytest.mark.parametrize("again", [False, True])
+def test_an_install_a_step_of_which_fails_says_so_and_leaves_nothing_of_it(tmp_path, monkeypatch, poller, step, said,
+                                                                           again):
+    fake = _systemd(tmp_path, monkeypatch)
+    if again:
+        assert poller("install")[0] == 0
+    fake.change(fails={step: said})
+
+    code, out = poller("install")
+
+    assert code == 1 and f"not installed: {said}" in out and f"{poller.name} was taken off again" in out
+    assert "installed polyctl-telegram" not in out.replace("not installed", "")
+    assert not poller.unit.exists() and not os.path.lexists(poller.link)
+    assert fake()["active"] == fake()["enabled"] == []
+    assert _poller_line(poller("status")[1]) == "not installed — polyctl telegram install"
+
+
+def test_a_poller_that_does_not_run_after_its_start_is_no_install(tmp_path, monkeypatch, poller):
+    _systemd(tmp_path, monkeypatch)
+    real, asked = cli._systemd_states, []
+
+    def states(*units):                     # started, ended at once, and waiting to be started again
+        asked.append(units)
+        return dict.fromkeys(units, "activating") if len(asked) == 1 else real(*units)
+
+    monkeypatch.setattr(cli, "_systemd_states", states)
+
+    code, out = poller("install")
+
+    assert code == 1 and f"not installed: {poller.name} is activating after its start" in out
+    assert not poller.unit.exists() and not os.path.lexists(poller.link)
+
+
+def test_a_failed_install_names_what_it_could_not_take_off_again(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "JOB_GONE_SECONDS", 0)
+    assert poller("install")[0] == 0
+    fake.change(fails={"enable": "no"}, stuck=[poller.name])
+
+    code, out = poller("install")
+
+    assert code == 1 and f"left {poller.name}: still active — systemctl --user stop {poller.name}" in out
+    assert "taken off again" not in out
+
+
+def test_a_unit_that_cannot_be_written_is_said_and_systemd_is_told_nothing(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch)
+    (Path(A.HOME) / ".config").write_text("a file where the folder goes", encoding="utf-8")
+
+    code, out = poller("install")
+
+    assert code == 1 and f"not installed: cannot write ~/.config/systemd/user/{poller.name}" in out
+    assert fake()["calls"] == [["--user", "show", "--property=Version"]]
+
+
+def test_the_poller_is_not_installed_without_a_bot_or_a_program(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "_scheduled_argv", lambda *entry: None)
+    code, out = poller("install")
+    assert code == 1 and "nothing a scheduler can start for polyctl" in out
+    poller.conf.unlink()
+    code, out = poller("install")
+    assert code == 1 and "No config — run polyctl telegram setup first" in out
+    assert fake()["calls"] == [] and not poller.units.exists()
+
+
+def test_uninstall_takes_the_poller_off_and_does_nothing_where_there_is_none(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch)
+    code, out = poller("uninstall")
+    assert (code, out) == (0, f"{poller.name} is not installed: nothing to remove\n")
+    poller("install")
+
+    code, out = poller("uninstall")
+
+    assert (code, out) == (0, f"removed {poller.name}\n")
+    assert not poller.unit.exists() and not os.path.lexists(poller.link)
+    assert fake()["active"] == fake()["enabled"] == [] and fake()["loaded"] == []
+    assert poller.conf.exists()                                             # the bot stays set up
+    assert poller("uninstall") == (0, f"{poller.name} is not installed: nothing to remove\n")
+
+
+def test_uninstall_stops_a_poller_whose_unit_file_was_deleted_by_hand(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch)
+    poller("install")
+    poller.unit.unlink()
+    assert _poller_line(poller("status")[1]) == "running without its unit file — polyctl telegram uninstall stops it"
+
+    assert poller("uninstall") == (0, f"removed {poller.name}\n")
+
+    assert fake()["active"] == [] and not os.path.lexists(poller.link)
+
+
+def test_status_tells_a_running_poller_from_a_stopped_one_none_and_no_systemd(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch, linger="yes")
+    code, out = poller("status")
+    assert code == 0 and "chats allowed   1" in out
+    assert _poller_line(out) == "not installed — polyctl telegram install"
+
+    poller("install")
+    assert _poller_line(poller("status")[1]) == "running"
+    fake.change(active=[])
+    assert _poller_line(poller("status")[1]) == ("installed, not running — systemd says inactive; polyctl telegram install "
+                                                 "starts it again")
+    for state, said in (("failed", "installed, not running — systemd says failed; "),
+                        ("activating", "not running now — systemd says activating: "),
+                        ("maintenance", "unknown — systemctl --user is-active answers 'maintenance'"),
+                        (None, "unknown — the user manager did not answer")):
+        with monkeypatch.context() as answer:
+            answer.setattr(cli, "_systemd_states", lambda *units, state=state: dict.fromkeys(units, state))
+            assert _poller_line(poller("status")[1]).startswith(said)
+
+    fake.change(reachable=False)
+    assert _poller_line(poller("status")[1]) == (
+        "no user systemd — systemctl --user reaches no user manager: Failed to connect to bus: No medium found; "
+        "the poller's unit file is there")
+    os.rmdir(cli.SYSTEMD_RUNTIME)
+    poller.unit.unlink()
+    line = _poller_line(poller("status")[1])
+    assert line.startswith("no user systemd — this machine does not run systemd") and line.endswith("file is not there")
+
+
+@pytest.mark.parametrize("how, why", [({"booted": False}, "this machine does not run systemd"),
+                                      ({"reachable": False}, "systemctl --user reaches no user manager")])
+def test_without_a_user_systemd_no_poller_is_written_and_the_command_to_keep_running_is_named(project, tmp_path,
+                                                                                               monkeypatch, poller,
+                                                                                               how, why):
+    _systemd(tmp_path, monkeypatch, **how)
+
+    code, out = poller("install")
+
+    assert code == 1 and f"not installed: no user systemd — {why}" in out
+    assert shlex.join([*PROGRAMS["polyctl"], "-C", project["root"], "telegram", "poll"]) in out
+    assert not (Path(A.HOME) / ".config").exists()
+
+
+def test_a_poller_a_manager_out_of_reach_may_run_is_left_whole_and_named(tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch)
+    poller("install")
+    fake.change(reachable=False)
+
+    code, out = poller("uninstall")
+
+    assert code == 1 and f"left {poller.name}: systemctl --user reaches no user manager" in out
+    assert "take it off from a login session of this user: polyctl telegram uninstall" in out
+    assert poller.unit.exists() and fake()["active"] == [poller.name]
+
+
+def test_remove_and_uninstall_find_the_poller_and_take_it_off_checked_gone(project, tmp_path, monkeypatch, poller):
+    fake = _systemd(tmp_path, monkeypatch)
+    key = A.project_key(project["root"])
+    poller("install")
+    assert cli._installed_jobs(key) == [("systemd service", poller.name)]
+    (poller.units / "polyctl-telegram-gone.service").write_text(poller.unit.read_text(encoding="utf-8"),
+                                                                encoding="utf-8")                 # a project deleted since
+    (poller.units / "polyctl-telegram-gone.timer").write_text("[Timer]\n", encoding="utf-8")      # polyctl writes none
+
+    jobs = cli._machine_jobs()
+
+    assert jobs == [("systemd service", "polyctl-telegram-gone.service"), ("systemd service", poller.name)]
+    assert [cli._unschedule(name) for _, name in jobs] == [None, None]
+    assert cli._machine_jobs() == [] == cli._installed_jobs(key) and fake()["active"] == []
+    assert (poller.units / "polyctl-telegram-gone.timer").exists()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_unit_of_that_name_somebody_else_wrote_is_left_as_it_is(project, tmp_path, monkeypatch, poller, linked):
+    """Until FAB-791 polyctl told people on Linux to write one."""
+    fake = _systemd(tmp_path, monkeypatch)
+    poller.units.mkdir(parents=True)
+    mine = tmp_path / "mine.service" if linked else poller.unit
+    mine.write_text("[Service]\nExecStart=/usr/bin/polyctl telegram poll\n", encoding="utf-8")
+    if linked:
+        poller.unit.symlink_to(mine)
+    subprocess.run([str(tmp_path / "fake-bin" / "systemctl"), "--user", "daemon-reload"], check=True)
+    subprocess.run([str(tmp_path / "fake-bin" / "systemctl"), "--user", "enable", poller.name], check=True)
+    subprocess.run([str(tmp_path / "fake-bin" / "systemctl"), "--user", "restart", poller.name], check=True)
+    text = mine.read_bytes()
+
+    code, out = poller("install")
+    assert code == 1 and "is a unit polyctl did not write" in out
+    code, out = poller("uninstall")
+    assert code == 0 and "it was left as it is" in out
+    assert _poller_line(poller("status")[1]).startswith("not polyctl's — ")
+    assert cli._installed_jobs(A.project_key(project["root"])) == [] == cli._machine_jobs()
+
+    assert mine.read_bytes() == text and os.path.lexists(poller.unit) and os.path.lexists(poller.link)
+    assert fake()["active"] == [poller.name]
 
 
 # ---- the doctor --------------------------------------------------------------------------------

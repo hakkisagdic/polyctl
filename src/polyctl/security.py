@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 
 from . import lib as A
 
@@ -69,10 +70,10 @@ def fingerprint_secret(path, line_number, rule_id, raw_value):
     """Return a 16-hex finding fingerprint; never unsalted-hash low-entropy PII (SEC-008)."""
     salt = (os.environ.get("POLYCTL_SECURITY_SALT") or "").strip()
     if salt:
-        msg = f"{path}:{line_number}:{rule_id}:{raw_value}".encode(UTF8)
+        msg = f"{path}:{line_number}:{rule_id}:{raw_value}".encode(UTF8, "surrogatepass")
         return "hmac-sha256:" + hmac.new(salt.encode(UTF8), msg, hashlib.sha256).hexdigest()[:16]
     payload = f"{path}:{line_number}:{rule_id}" if rule_id == "SEC-008" else f"{path}:{line_number}:{rule_id}:{raw_value}"
-    return "sha256:" + hashlib.sha256(payload.encode(UTF8)).hexdigest()[:16]
+    return "sha256:" + hashlib.sha256(payload.encode(UTF8, "surrogatepass")).hexdigest()[:16]
 
 
 def _make_finding(rule, path, line_no, raw):
@@ -322,18 +323,41 @@ def summarize_findings(findings, target="staged", scanned_files=None, skipped_fi
     return out
 
 
+def _write_reports(report, args):
+    """Write the report files asked for and return `name=reason` for each that could not be; a scan that failed
+    writes none, since a file with no findings in it reads as a clean one (FAB-1159)."""
+    asked = {name: getattr(args, name, None) for name in ("sarif", "junit")}
+    if report["verdict"] == "ERROR" or not any(path is not None for path in asked.values()):
+        return []
+    from . import sarif         # here, since sarif reads this module's rules
+    failed = []
+    for name, write in (("sarif", sarif.write_sarif), ("junit", sarif.write_junit)):
+        try:
+            if asked[name] is not None:
+                write(report, asked[name])
+        except OSError as exc:
+            failed.append(f"{name}={' '.join(str(exc).split())}")
+    return failed
+
+
 def cmd_security_scan(cfg, args):
     """Run the deterministic pre-commit secret, PII and policy scanner (`polyctl security-scan`)."""
     root = cfg["root"]
     paths = getattr(args, "paths", None)
     report = scan_paths(root, paths) if paths else scan_staged(root)
-    if getattr(args, "json", False):
+    unwritten = _write_reports(report, args)
+    as_json = getattr(args, "json", False)
+    for reason in unwritten:
+        print(f"SECURITY SCAN ERROR  {reason}", file=sys.stderr if as_json else sys.stdout)
+    if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0 if report["ok"] else 1
+        return 0 if report["ok"] and not unwritten else 1
     if report["verdict"] == "ERROR":
         print(f"SECURITY SCAN ERROR  target={report['target']}  {report.get('error', 'scan failed')}")
         return 1
     if report["ok"]:
+        if unwritten:
+            return 1
         extra = ""
         if report.get("skipped_files"):
             extra += f"  skipped={report['skipped_files']}"

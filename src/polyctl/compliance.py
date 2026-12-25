@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from . import billing as BIL, lib as A, security as SEC, storage
 
 UTF8, FRAMEWORKS = "utf-8", ("soc2", "iso42001", "kvkk", "all")
-COMPLIANCE_BUNDLES_REL, COMPLIANCE_STATE_REL = ".polyctl/compliance/bundles", ".polyctl/compliance/state.json"
+COMPLIANCE_BUNDLES_REL = ".polyctl/compliance/bundles"
+COMPLIANCE_STATE_REL = ".polyctl/compliance/state.json"
 _BUNDLE_ID_RE = re.compile(r"^CMP-(\d{8})-([0-9a-f]{8,16})$")
 _EXTRA_LEDGERS = (
     ("slices", ".polyctl/ledger/slices.jsonl", "polyctl-slice-row-v1", True),
@@ -19,9 +20,6 @@ def _signing_key():
 
 def _state_path(root):
     return os.path.join(root, ".polyctl", "compliance", "state.json")
-
-def _bundles_dir(root):
-    return os.path.join(root, ".polyctl", "compliance", "bundles")
 
 def _lock_path(root):
     return os.path.join(root, ".polyctl", "compliance", "compliance.lock")
@@ -222,7 +220,7 @@ def export_compliance_bundle(root, *, framework="all", out_path=None):
         b_digest, sig, keyed = _canonical_digests(bundle)
         bundle.update(bundle_digest=b_digest, integrity_sha256=sig, checksum_matches=True, integrity_verified=keyed)
         raw = (json.dumps(bundle, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode(UTF8)
-        rel = f"{COMPLIANCE_BUNDLES_REL}/{bundle_id}.json"
+        rel = COMPLIANCE_BUNDLES_REL + f"/{bundle_id}.json"
         storage.replace_in_tree(root, rel, raw)
         heads = {l["name"]: {"row_count": l["row_count"], "head_digest": l["head_digest"]} for l in report["evidence"]["ledgers"]}
         state = {"schema_version": 1, "latest_bundle_id": bundle_id, "latest_bundle_digest": b_digest, "latest_integrity_sha256": sig, "updated_at": bundle["generated_at"]}

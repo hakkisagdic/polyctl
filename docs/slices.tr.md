@@ -9,6 +9,15 @@ yazılmış iş birimidir. Turlar, maliyet, kararlar ve commit'ler bu birime ba�
 
 Pano satırındaki `type:` alanı `bugfix`, `poc`, `feature` veya `enterprise`
 olabilir. Alan yoksa varsayılan **feature**'dır. Pano varsayılan türü de gösterir.
+Türün tek alanı budur: aşağıdaki kontroller de incelemeden önceki
+[şartname denetimi](specs.md) de onu okur.
+
+Şartname denetimi `type:` alanını okumadan önce yazılmış satırlarda bunun yerine
+`work-type:` bulunur. Böyle bir satırın şartnamesi yine o türe göre denetlenir;
+doğrulama ve inceleme kapsamı, satırda `type:` olana kadar eskisi gibi feature kalır.
+`polyctl slice edit <id> --type <tür>` `type:` alanını yazar, `work-type:` alanını siler.
+İki alan farklı türler söylüyorsa doğrulama, inceleme, `commit-ok` ve `spec check`,
+satırda biri kalana kadar reddeder.
 
 ```bash
 polyctl slice add B8 "kabul hatasını düzelt" --acceptance "yinelenen talepler reddedilir" --type bugfix
@@ -29,7 +38,7 @@ full modunda `poc` dahil her dilim türü için çapraz aile incelemesi ve `comm
 korunur. Açıkça çağrılan doğrulama ve inceleme her iki modda da türün kapsamını
 kullanır:
 
-| Tür | Doğrulama profili | İnceleme | Boyut | Spec | İncelemeci aileleri |
+| Tür | Doğrulama profili | İnceleme | Boyut | Spec kontrolü | İncelemeci aileleri |
 |---|---|---|---|---|---|
 | bugfix | quick | staged diff ve kabul sınırı; çevre kaynak kodu, aday çalışma ağacı ve bölüm/mercek geçişleri yok | kapalı | kapalı | 1 |
 | poc | quick | mevcut tam inceleme | kapalı | kapalı | 1 |
@@ -43,8 +52,8 @@ kurallarını korur. `enterprise` için iki model ailesi ve başarılı spec kon
 zorunludur; inceleme anahtarının kapatılması veya inceleme muafiyeti bunların
 yerine geçmez.
 
-`.polyctl/config.json` içindeki isteğe bağlı `work_types` tablosu varsayılanları
-değiştirir. Eksik satır ve alanlar aşağıdaki değerleri alır:
+`.polyctl/config.json` içindeki isteğe bağlı `work_types` tablosu, hem bu kontroller hem
+şartname denetimi için varsayılanları değiştirir. Eksik satır ve alanlar varsayılanı alır:
 
 ```json
 {
@@ -52,15 +61,19 @@ değiştirir. Eksik satır ve alanlar aşağıdaki değerleri alır:
     "bugfix": {"verify": "quick", "review": "diff", "size": false, "spec": false, "reviewer_families": 1},
     "poc": {"verify": "quick", "review": "full", "size": false, "spec": false, "reviewer_families": 1},
     "feature": {"verify": "default", "review": "full", "size": true, "spec": false, "reviewer_families": 1},
-    "enterprise": {"verify": "full", "review": "full", "size": true, "spec": true, "reviewer_families": 2}
+    "enterprise": {"verify": "full", "review": "full", "size": true, "spec": true, "reviewer_families": 2,
+                   "required_sections": ["problem", "acceptance criteria", "out of scope", "tests", "risks", "rollout"]}
   }
 }
 ```
 
-`verify`, `.polyctl/gates.json` içindeki profil adıdır; `default` mevcut seçim
+`required_sections`, türün şartnamesinde bulunması gereken başlıklardır
+([specs.md](specs.md#requirements-per-work-type)); yoksa beş varsayılan başlık geçerlidir.
+Hiçbir kontrolün kapsamını değiştirmez; önceden kaydedilmiş kanıtlar geçerli kalır.
+Diğer beş alan yukarıdaki tablodadır. `verify`, `.polyctl/gates.json` içindeki profil adıdır; `default` mevcut seçim
 kuralını korur. Adı verilen profil zorunludur; `-p` başka bir profil seçemez.
-Diğer alanlar kapsamı artırabilir, türün asgari kontrollerini kaldıramaz.
-Bilinmeyen tür, geçersiz değer veya farklı türlerde çalışan dilimler reddedilir.
+`review`, `size`, `spec` ve `reviewer_families` kapsamı artırabilir, türün asgari
+kontrollerini kaldıramaz. Bilinmeyen tür veya alan, geçersiz değer veya farklı türlerde çalışan dilimler reddedilir.
 
 Enterprise mevcut incelemeci zincirinden (`reviewer.fallbacks` veya yetenek
 matrisi) uygun iki ayrı model ailesi seçer. İki yanıt tek incelemede kaydedilir;
@@ -69,10 +82,18 @@ veya alınamazsa yeni onay oluşmaz. Bir kişinin incelemesi iki model ailesinin
 yerine geçmez. Varsayılan feature profili dışındaki profiller şimdilik taşınan stand-in
 yanıtları yerine yapılandırılmış incelemecileri kullanır.
 
-AIDLC-2 bağlantısı, seçilen doğrulama profilindeki `spec` adlı kontroldür.
-Çalışıp geçmesi gerekir; AIDLC-1 spec uygulamasını sağlamaz. Bu kontrol
-tanımlanana kadar enterprise doğrulaması komut çalıştırmadan reddedilir.
-Başka bir tür `spec` alanını etkinleştirirse aynı koşul geçerlidir.
+`type:` alanı olan bir satırın şartnamesi, inceleme başlamadan önce
+`polyctl spec check <slice>` ile aynı biçimde denetlenir: bulgular feature ve enterprise
+incelemesini durdurur, bugfix ve poc için uyarıdır ([specs.md](specs.md)). Tür
+verilmezse `slice add` `type: feature` yazar; bu yüzden `spec:` ile şartname göstermeyen ve
+`docs/specs/<slice>.md` dosyası da olmayan feature satırı uyarıyla incelenir, şartnamesiz
+enterprise satırı ise durur. `board add`'in yazdığı türsüz satır yalnız `spec:` ile şartname
+gösterirse denetlenir.
+
+`spec` alanı ayrı, ikinci bir koşuldur: seçilen doğrulama profilinde `spec` adlı bir
+kontrol çalışıp geçmelidir. polyctl böyle bir kontrol tanımlamaz; komutunu proje
+`.polyctl/gates.json` içinde yazar. Bu kontrol tanımlanana kadar enterprise doğrulaması
+komut çalıştırmadan reddedilir. Başka bir tür `spec` alanını etkinleştirirse aynı koşul geçerlidir.
 
 ## Kabul sınırı ve yaşam döngüsü
 
