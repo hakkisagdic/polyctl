@@ -89,6 +89,21 @@ It runs the whole suite instead, and prints each reason, when:
 
 Most modules of the package import each other, so a change to one of them usually passes the
 40%. What `affected` shortens is a push of tests or of documents.
+
+`touched` is for a push to a branch other than main, whose pull request runs the whole suite before
+main takes the change. It never answers a change with the whole suite, so it can miss a red, and the pull
+request then finds it. The hook runs:
+
+- the test files that changed, all of them, and the documentation tests for a changed document;
+- every critical test file, as above;
+- the test files that name a function or class the push changes, or a changed file of another kind. The names that
+  fewest test files hold come first, while the selection stays within 45 files (`TOUCHED_CAP`): a name like `read` is in
+  most of them.
+
+It prints the names it left out and the changed files that no test it runs names. It runs the whole suite, and
+prints why, when a push reaches main or a tag, when git cannot compare what is pushed, and when the
+selection fails. `POLYCTL_PREPUSH_ANDON` is not read for it.
+
 Any other value of `POLYCTL_PREPUSH_SCOPE` is named and runs as `full`.
 
 ## Lint and type checking

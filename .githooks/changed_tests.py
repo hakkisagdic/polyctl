@@ -14,6 +14,11 @@ prints either the test files that stand in for the suite or, for each reason the
 files are those above; each test that reaches a changed module through the imports of the package and of
 the tests (conftest.py's own are followed only for a test that imports it: every test loads it); each that
 runs or reads the package whole, for any change to it; and each holding a CRITICAL line.
+
+With --touched (POLYCTL_PREPUSH_SCOPE=touched) nothing runs after it either, and a red it misses is the pull
+request's to find: main takes nothing else. It is for a push to a branch other than main. The files are the changed
+test files, each holding a CRITICAL line, and those that name what a changed file touches, the names fewest tests
+hold first, up to TOUCHED_CAP files. Each `touched: ` line beyond the first says what no selected test speaks for.
 """
 import ast
 import collections
@@ -26,6 +31,7 @@ import traceback
 import warnings
 
 CAP = 60
+TOUCHED_CAP = 45        # --touched: some three minutes of the suite's eighteen on the machine that asked for it
 AFFECTED_CAP = 40       # percent of the test files; a selection past it is the whole suite's work
 DOCS = ("README.md", "README.tr.md", "CHANGELOG.md")
 TOUCHED = re.compile(r"^[+-]\s*(?:async\s+)?(?:def|class)\s+(\w+)")
@@ -217,10 +223,85 @@ def andon():
     return "the file POLYCTL_PREPUSH_ANDON names does not say polyctl is green"
 
 
+def test_texts():
+    folder = "tests"
+    return {f"{folder}/{name}": read(os.path.join(folder, name)) for name in sorted(os.listdir(folder))
+            if re.fullmatch(r"test_\w+\.py", name)}
+
+
+def critical_among(texts):
+    return {path for path, text in texts.items() if CRITICAL.search(text[:4000])}
+
+
+def naming(texts, *words):
+    """The test files that hold one of these words."""
+    pattern = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(sorted(map(re.escape, words))))
+    return {path for path, text in texts.items() if pattern.search(text)}
+
+
+def listed(items, most=6):
+    return ", ".join(items[:most]) + (f" and {len(items) - most} more" if len(items) > most else "")
+
+
+def touched(lines):
+    """(test files, critical ones among them, every test file, what they leave out, reasons for the whole suite)."""
+    texts = test_texts()
+    critical = critical_among(texts)
+    default = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").strip().partition("/")[2]
+    chosen, reasons, left = set(critical), [], []
+    words = collections.defaultdict(set)        # what a test may name -> the changed files it speaks for
+    pushed = set()
+    lines = [line for line in lines if line.strip()]
+    if not lines:
+        reasons.append("git named no ref being pushed")
+    for line in lines:
+        fields = line.split()
+        if len(fields) == 4 and not fields[1].strip("0"):
+            continue                            # a deleted ref pushes nothing to test
+        remote = fields[2] if len(fields) == 4 else line
+        if not remote.startswith("refs/heads/") or remote[len("refs/heads/"):] in ("main", default):
+            reasons.append(f"{remote} is pushed, and no pull request runs the suite before it")
+        found = list(ranges([line]))
+        if not found:
+            reasons.append(f"nothing to compare {fields[0]} with")
+        for base, tip in found:
+            for status, path in changes(base, tip):
+                pushed.add(path)
+                if status != "D" and not os.path.isfile(path):
+                    reasons.append(f"{path} is pushed and is no file in this checkout")
+                elif path in texts:
+                    chosen.add(path)
+                    continue
+                if path.endswith(".md") or path.startswith("docs/"):
+                    chosen.update(test for test in texts if test.startswith("tests/test_docs_"))
+                names = names_touched(base, tip, path) if path.startswith("src/") and path.endswith(".py") else ()
+                stem = [names_of(path)] if path.endswith((".py", ".json")) else []
+                for word in names or [os.path.basename(path)] + stem:
+                    words[word].add(path)
+    tokens = {path: set(re.findall(r"\w+", text)) for path, text in texts.items()} if words else {}
+    holding = {word: {path for path in texts if word in tokens[path]} if re.fullmatch(r"\w+", word)
+               else naming(texts, word) for word in words}
+    spoken, common = set(texts), []
+    for word in sorted(words, key=lambda word: (len(holding[word]), word)):
+        if holding[word] and len(chosen | holding[word]) <= TOUCHED_CAP:
+            chosen |= holding[word]
+            spoken |= words[word]
+        elif holding[word]:
+            common.append(f"{word} ({len(holding[word])})")
+    if common:
+        left.append(f"past {TOUCHED_CAP} files, so not run for these names (test files that hold each): " + listed(common))
+    silent = sorted(path for path in pushed - spoken if not re.fullmatch(r"tests/test_\w+\.py|docs/.*|.*\.md", path))
+    if silent:
+        left.append("no test that runs names what changed in " + listed(silent))
+    if not chosen:
+        reasons.append("no test file is selected")
+    return sorted(chosen), critical, texts, left, list(dict.fromkeys(reasons))
+
+
 def affected(lines):
     """(test files, critical ones among them, every test file, reasons the whole suite has to run instead)."""
     known = modules()
-    texts = {path: read(path) for name, path in known.items() if re.fullmatch(r"tests\.test_\w+", name)}
+    texts = test_texts()
     importers = collections.defaultdict(set)
     for name in known:
         for imported in imports(name, known):
@@ -236,11 +317,7 @@ def affected(lines):
             waiting.extend(new)
         return {known[name] for name in seen if known.get(name) in texts}
 
-    def naming(*words):
-        pattern = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(sorted(map(re.escape, words))))
-        return {path for path, text in texts.items() if pattern.search(text)}
-
-    critical = {path for path, text in texts.items() if CRITICAL.search(text[:4000])}
+    critical = critical_among(texts)
     chosen, reasons = set(critical), [reason for reason in [andon()] if reason]
     lines = [line for line in lines if line.strip()]
     if not lines:
@@ -264,19 +341,19 @@ def affected(lines):
                 elif path.startswith("src/polyctl/") and status == "D":
                     reasons.append(f"{path} was deleted or renamed, and no import leads from it any more")
                 elif path.startswith("src/polyctl/"):
-                    touched = names_touched(base, tip, path)
-                    mapped = reach(names[path]) | (naming(*touched) if touched else set())
+                    held = names_touched(base, tip, path)
+                    mapped = reach(names[path]) | (naming(texts, *held) if held else set())
                     chosen |= mapped | reach(WHOLE)
                     if not mapped:
                         reasons.append(f"{path} maps to no test")
                 elif path.startswith("tests/"):
                     # A test deleted leaves nothing of its own to run, but a test may still import it.
-                    mapped = reach(names[path]) if path in names else naming(os.path.basename(path), names_of(path))
+                    mapped = reach(names[path]) if path in names else naming(texts, os.path.basename(path), names_of(path))
                     chosen |= mapped
                     if not mapped and not (status == "D" and re.fullmatch(r"tests/test_\w+\.py", path)):
                         reasons.append(f"{path} maps to no test")
                 elif document and not path.startswith("src/"):
-                    chosen |= naming(os.path.basename(path)) | {
+                    chosen |= naming(texts, os.path.basename(path)) | {
                         test for test, text in texts.items() if test.startswith("tests/test_docs_")
                         or path.startswith("docs/") and "glob" in text and re.search(r"""["']docs["'/]""", text)}
                 else:
@@ -293,19 +370,24 @@ def names_of(path):
     return os.path.splitext(os.path.basename(path))[0]
 
 
-def main_affected():
+def stand_in(scope):
+    """Print the selection of `scope` that runs in place of the suite, or each reason it cannot."""
     try:
-        chosen, critical, texts, reasons = affected(sys.stdin.read().splitlines())
+        lines, left = sys.stdin.read().splitlines(), []
+        if scope == "touched":
+            chosen, critical, texts, left, reasons = touched(lines)
+        else:
+            chosen, critical, texts, reasons = affected(lines)
     except Exception as error:                  # whatever it is, it is no answer, and the hook has to say so
         traceback.print_exc()
         reasons = [f"the selection failed ({type(error).__name__})"]
     if reasons:
         print("\n".join(f"full: {reason}" for reason in reasons))
     else:
-        print(f"affected: {len(chosen)} of {len(texts)} test files, {len(critical)} of them critical")
-        print("\n".join(chosen))
+        print(f"{scope}: {len(chosen)} of {len(texts)} test files, {len(critical)} of them critical")
+        print("\n".join([f"{scope}: {line}" for line in left] + chosen))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main_affected() if sys.argv[1:] == ["--affected"] else main())
+    sys.exit(stand_in(sys.argv[1][2:]) if sys.argv[1:] in (["--affected"], ["--touched"]) else main())

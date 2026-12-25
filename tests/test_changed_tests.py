@@ -1,9 +1,10 @@
-"""POLYCTL_PREPUSH_SCOPE=affected runs a selection in place of the suite, or says why it cannot (FAB-4847).
+"""POLYCTL_PREPUSH_SCOPE=affected or touched runs a selection in place of the suite, or says why not (FAB-4847).
 
 `.githooks/changed_tests.py` only ordered the run while the whole suite followed it: a test it missed ran a
 little later. With `affected` nothing follows, so a test it misses is a red nobody sees before main. A gate that
 ran only the test named after a changed script once landed a break that way: another test started the script as a
-process, and no import said so (FAB-3977). Each case here is a scratch repository with the real selector and hook.
+process, and no import said so (FAB-3977). `touched` may miss one, because it runs only where a pull request runs the
+suite before main takes the change. Each case here is a scratch repository with the real selector and hook.
 """
 import json
 import os
@@ -339,16 +340,16 @@ def test_a_selector_that_fails_or_says_nothing_never_means_nothing_to_run(repo, 
     assert printed.startswith(f"pre-push: the whole suite runs: {reason}\n")
 
 
-@pytest.mark.parametrize("value", ["Affected", "none", "affected full"])
+@pytest.mark.parametrize("value", ["Affected", "none", "affected full", "Touched"])
 def test_a_value_that_is_no_scope_is_named_and_runs_the_whole_suite(repo, value):
     code, printed, runs = _push(repo, _commit(repo, {"docs/guide.md": "more\n"}), POLYCTL_PREPUSH_SCOPE=value)
 
     assert code == 0 and runs[-1] == []
-    assert printed.startswith("pre-push: the whole suite runs: POLYCTL_PREPUSH_SCOPE is neither full nor affected: "
+    assert printed.startswith("pre-push: the whole suite runs: POLYCTL_PREPUSH_SCOPE is not full, touched or affected: "
                               f"{value}\n")
 
 
-@pytest.mark.parametrize("scope", ["full", "affected", "none"])
+@pytest.mark.parametrize("scope", ["full", "affected", "touched", "none"])
 def test_a_push_that_only_deletes_refs_runs_nothing_in_any_scope(repo, scope):
     refs = f"(delete) {ZERO} refs/heads/gone {_git(repo, 'rev-parse', 'HEAD')}\n"
 
@@ -359,3 +360,105 @@ def test_a_deletion_beside_an_update_is_no_reason(repo):
     refs = f"(delete) {ZERO} refs/heads/gone {'a' * 40}\n" + _commit(repo, {"docs/guide.md": "more\n"})
 
     assert _select(repo, refs) == (["critical", "docs_guide"], [])
+
+
+# ---- touched: a branch whose pull request runs the suite ----
+
+
+def _to(refs, remote="refs/heads/topic"):
+    """The line of `_commit`, pushed to another ref."""
+    local, tip, _, base = refs.split()
+    return f"{local} {tip} {remote} {base}\n"
+
+
+def _touched(root, refs, **env):
+    """(the test files selected, the lines on what they leave out, the reasons for the whole suite)."""
+    lines = subprocess.run([sys.executable, str(HOOKS / "changed_tests.py"), "--touched"], input=refs, cwd=str(root),
+                           capture_output=True, text=True, check=True, env=dict(os.environ, **env)).stdout.splitlines()
+    reasons = [line[len("full: "):] for line in lines if line.startswith("full: ")]
+    if reasons:
+        assert len(reasons) == len(lines), "a selection was printed beside the reasons it does not hold"
+        return [], [], reasons
+    chosen = [line for line in lines if line.startswith("tests/")]
+    assert lines[0].startswith(f"touched: {len(chosen)} of ") and lines[0].endswith(" test files, 1 of them critical")
+    left = [line[len("touched: "):] for line in lines[1:] if not line.startswith("tests/")]
+    assert len(lines) == 1 + len(left) + len(chosen)
+    return [os.path.basename(path)[len("test_"):-len(".py")] for path in chosen], left, []
+
+
+def test_touched_runs_the_tests_that_name_what_changed_and_not_all_that_reach_it(repo):
+    """The three changes `affected` answers with the whole suite in this repository: a hook, a data file, src."""
+    _commit(repo, {"tests/test_other_0.py": "value()\n", "tests/test_other_1.py": "NAME = 'one.json'\n",
+                   "tests/test_other_2.py": "HOOK = '.githooks/pre-push'\n"})
+    lib = FILES["src/polyctl/lib.py"].replace("return deep.VALUE", "return deep.VALUE + 1")
+
+    for path, text, chosen in [("src/polyctl/lib.py", lib, "other_0"), ("src/polyctl/adapters/one.json", "[]\n", "other_1"),
+                               (".githooks/pre-push", "#!/bin/sh\n", "other_2"),
+                               ("tests/test_other_3.py", "# more\n", "other_3"),
+                               ("docs/guide.md", "more\n", "docs_guide")]:
+        assert _touched(repo, _to(_commit(repo, {path: text}))) == (["critical", chosen], [], []), path
+
+
+@pytest.mark.parametrize("change,named", [
+    ({"src/polyctl/orphan.py": "VALUE = 2\n"}, "src/polyctl/orphan.py"),
+    ({"src/polyctl/orphan.py": None}, "src/polyctl/orphan.py"),
+    ({"tests/conftest.py": "# more\n", "pyproject.toml": "# more\n"}, "pyproject.toml, tests/conftest.py"),
+])
+def test_touched_says_which_change_no_test_that_runs_names(repo, change, named):
+    assert _touched(repo, _to(_commit(repo, change))) == (
+        ["critical"], [f"no test that runs names what changed in {named}"], [])
+
+
+def test_touched_takes_the_rarest_names_first_and_says_which_it_left_out(repo):
+    """A name like `read` is in most test files: taken with the others it would make the selection the suite."""
+    _commit(repo, dict({f"tests/test_many_{n}.py": "often()\n" for n in range(60)},
+                       **{"tests/test_other_0.py": "seldom()\n"}))
+    refs = _to(_commit(repo, {"src/polyctl/alone.py": "def often():\n    pass\n\n\ndef seldom():\n    pass\n"}))
+
+    assert _touched(repo, refs) == (["critical", "other_0"], [
+        "past 45 files, so not run for these names (test files that hold each): often (60)"], [])
+
+
+def test_a_changed_test_runs_however_many_changed(repo):
+    many = {f"tests/test_many_{n}.py": "# more\n" for n in range(61)}
+
+    assert len(_touched(repo, _to(_commit(repo, many)))[0]) == 62
+
+
+@pytest.mark.parametrize("remote", ["refs/heads/main", "refs/heads/trunk", "refs/tags/v1"])
+def test_touched_never_stands_in_for_the_suite_where_no_pull_request_runs_it(repo, remote):
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+    refs = _commit(repo, {"tests/test_other_1.py": "# more\n"})
+    reason = f"{remote} is pushed, and no pull request runs the suite before it"
+
+    assert _touched(repo, _to(refs, remote)) == ([], [], [reason])
+    assert _touched(repo, _to(refs) + _to(refs, remote)) == ([], [], [reason]), "beside a branch that may"
+    code, printed, runs = _push(repo, _to(refs, remote), POLYCTL_PREPUSH_SCOPE="touched")
+    assert (code, runs) == (0, [["tests/test_other_1.py"], []]), "as without the setting"
+    assert printed.startswith(f"pre-push: the whole suite runs: {reason}\n")
+
+
+def test_touched_that_cannot_be_compared_is_the_whole_suite(repo):
+    tip = _git(repo, "rev-parse", "HEAD")
+
+    assert _touched(repo, f"refs/heads/new {tip} refs/heads/new {ZERO}\n")[2] == [
+        "nothing to compare refs/heads/new with"]
+    assert _touched(repo, f"refs/heads/new {tip} refs/heads/new {'a' * 40}\n")[2] == [
+        "the selection failed (CalledProcessError)"]
+    assert _touched(repo, "\n")[2] == ["git named no ref being pushed"]
+    refs = _to(_commit(repo, {"src/polyctl/later.py": "VALUE = 1\n"}))
+    _git(repo, "checkout", "-q", tip)
+    assert _touched(repo, refs)[2] == ["src/polyctl/later.py is pushed and is no file in this checkout"]
+
+
+def test_the_hook_runs_what_touched_selects_alone_and_a_red_one_refuses_the_push(repo):
+    refs = _to(_commit(repo, {"tests/test_other_1.py": "# more\n", "action.yml": "more\n"}))
+    files = ["tests/test_critical.py", "tests/test_other_1.py"]
+
+    code, printed, runs = _push(repo, refs, POLYCTL_PREPUSH_SCOPE="touched")
+    assert (code, runs) == (0, [files])
+    assert printed.splitlines() == ["pre-push: touched: 2 of 15 test files, 1 of them critical",
+                                    "pre-push: touched: no test that runs names what changed in action.yml",
+                                    *(f"pre-push: {path}" for path in files)]
+    code, printed, runs = _push(repo, refs, red=True, POLYCTL_PREPUSH_SCOPE="touched")
+    assert (code, runs) == (1, [files]) and printed.endswith("pre-push: tests failed; push refused\n")
