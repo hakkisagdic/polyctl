@@ -3521,14 +3521,15 @@ def round_budget_state(root, cfg):
     return A.rounds(root, cfg["reviews"]), budget, intervened
 
 
-def implementer_turn(root, cfg, prompt, model=None, effort=None, fresh=False):
+def implementer_turn(root, cfg, prompt, model=None, effort=None, fresh=False, off_argv=False):
     """(the implementer's command as it would start, None), or (None, (code, why)) when it cannot be composed.
 
     `model` and `effort` stand in for the implementer block's, for this turn alone; one its adapter has no flag for,
     or an effort it does not list, stops the turn (`option`), where the block's own is left out as before. With
     `fresh`, an implementer that has no session yet, or whose adapter declares no session store polyctl reads, starts
     one with the adapter's `send` under the grant its resume carries; a session polyctl cannot tell for the
-    implementer's is never passed over so (SESSION-IDENTITY). Nothing is started, written or told here.
+    implementer's is never passed over so (SESSION-IDENTITY). With `off_argv` the prompt goes on standard input
+    where the adapter takes one: it carries a caller's words. Nothing is started, written or told here.
     """
     impl = cfg.get("implementer") or {}
     # Past what one argument carries, the prompt goes on standard input where the implementer's
@@ -3547,7 +3548,8 @@ def implementer_turn(root, cfg, prompt, model=None, effort=None, fresh=False):
     sess, withheld = A.session_to_resume(cfg, "implementer")
     first = bool(fresh and not sess and A.may_start_session(cfg, "implementer"))
     template = A.first_turn_argv(shipped) if first else (shipped.get("resume") or {}).get("argv") or []
-    plan, refused = A.prompt_plan(A.admit_rewrites(template)[0], prompt, impl.get("adapter"), detached=True)
+    plan, refused = A.prompt_plan(A.admit_rewrites(template)[0], prompt, impl.get("adapter"), detached=True,
+                                   off_argv=off_argv)
     if refused:
         return None, ("prompt", refused)
     if not sess and not first:

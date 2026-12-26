@@ -208,33 +208,46 @@ def _run_start(cfg, args, job, result, W):
     editing = A.foreign_edits(root, cfg)
     if editing:
         prompt += language.text(cfg, "prompt.nudge-editing", paths=", ".join(editing[:8]))
-    turn, stopped = W.implementer_turn(root, cfg, prompt, model=args.model, effort=args.effort, fresh=True)
+    turn, stopped = W.implementer_turn(root, cfg, prompt, model=args.model, effort=args.effort, fresh=True,
+                                       off_argv=True)
     if stopped:
         code, why = stopped
         raise _RunStopped(RUN_REFUSED, f"{why[0]} is not on PATH" if code == "binary" else why)
     refused = W.implementer_turn_refusal(root, cfg, turn)
     if refused:
         raise _RunStopped(RUN_REFUSED, refused)
-    result["turn"] = {"adapter": cfg["implementer"].get("adapter"), "model": turn["model"], "effort": turn["effort"],
-                      "session": "new" if turn["first"] else "resumed"}
+    shown = {"adapter": cfg["implementer"].get("adapter"), "model": turn["model"], "effort": turn["effort"],
+             "session": "new" if turn["first"] else "resumed"}
     if args.dry_run:
+        result["turn"] = shown
         result.update(outcome="would-start", reason=f"{'admits' if state is None else 'starts' if state == 'queued' else 'continues'}"
                                                     f" {iid}; nothing was started, admitted or moved")
         return None, None
     headroom = A.rotate_if_exhausted(cfg, turn["argv"], "implementer")
     if not headroom["ok"]:
         raise _RunStopped(RUN_LATER, headroom["text"])
+    # The rotation can wait minutes on keyflip: what the harness runs and what the board says are read again after it,
+    # as a nudge reads them (HARNESS-CONFIG, TURN-ARGV).
+    unseen = W.harness_config_hold(root) or W.turn_hold(root, cfg, "implementer")
+    if unseen:
+        raise _RunStopped(RUN_REFUSED, unseen)
+    board = A.board(root)
+    iid, state, item = _run_slice(cfg, args, job, board)
+    _run_ready(cfg, iid, state, item, board, W)
     _run_admit(cfg, args, job, iid, state)
     before = _run_head(root)
     known = A.role_session_ids(cfg, "implementer") if turn["first"] else None
     size = _run_size(cfg)
+    result["turn"] = shown                                    # from here an interrupt leaves a turn running
     try:
         started, stopped = W.start_implementer_turn(root, cfg, st, turn, size, kind="run",
                                                     data={"slice": iid, "model": args.model, "effort": args.effort})
     except OSError as exc:
+        result["turn"] = None
         raise _RunStopped(RUN_FAILED, f"the turn could not be started ({type(exc).__name__}: {exc}); {iid} stays running "
                                       "on the board") from None
     if stopped:
+        result["turn"] = None
         code, why = stopped
         raise _RunStopped(RUN_LATER if code == "held" else RUN_REFUSED,
                           (f"held by {why} meanwhile" if code == "held" else why) + f"; {iid} stays running on the board")
@@ -261,8 +274,11 @@ def _run_admit(cfg, args, job, iid, state):
         steps.append((_slice_start, SimpleNamespace(text=iid, why="polyctl run", boundary_file=None)))
     for step, given in steps:
         said = io.StringIO()
-        with contextlib.redirect_stdout(said), A.BoardEdit(cfg["root"], hold=True) as edit:
-            code = step(cfg, given, edit)
+        try:
+            with contextlib.redirect_stdout(said), A.BoardEdit(cfg["root"], hold=True) as edit:
+                code = step(cfg, given, edit)
+        except ValueError as exc:                             # a board without the heading the item goes under
+            raise _RunStopped(RUN_REFUSED, " ".join(str(exc).split())) from None
         if code:
             lines = [line for line in re.sub(r"\x1b\[[0-9;]*m", "", said.getvalue()).splitlines() if line.strip()]
             raise _RunStopped(RUN_REFUSED if code == 2 else RUN_FAILED,
@@ -313,7 +329,10 @@ def _run_wait(cfg, args, started, before, result, W):
         with _exclusive_lock(lock, timeout=RUN_LOCK_SECONDS):
             st = W.load_state(root)                           # cycles have run meanwhile, and written it
             if code:
+                child = st.get("child_pid")
                 tail = W.turn_failed(st, started["log"], code)
+                if child not in (None, proc.pid):
+                    st["child_pid"] = child                   # a cycle ended this turn and started its own since
             else:
                 st.pop("last_error", None)
                 if st.get("child_pid") == proc.pid:

@@ -142,6 +142,27 @@ def test_a_job_on_standard_input(world, monkeypatch, capsys):
     assert code == 0 and [part for part in _turns(world)[0] if part.endswith("\n\n--fix the parser")]
 
 
+def test_the_job_is_on_no_command_line_where_the_harness_reads_standard_input(world, monkeypatch, capsys):
+    """A command line is open to everyone on the machine for as long as the turn runs."""
+    cfg = dict(world.cfg, implementer=dict(world.cfg["implementer"], adapter="claude-code"))
+    _store(world.root, cfg)
+    which = W.shutil.which
+    monkeypatch.setattr(W.shutil, "which", lambda name, path=None, mode=None: "/agents/claude"
+                        if os.path.basename(name) == "claude" else which(name, path, mode))
+    given = {}
+    popen = W.subprocess.Popen
+
+    def seen(argv, **kw):
+        if str(argv[0]).startswith("/agents/"):
+            given["stdin"] = kw["stdin"].read()
+        return popen(argv, **kw)
+    monkeypatch.setattr(W.subprocess, "Popen", seen)
+    code, row = _run(A.load_config(world.root), capsys, prompt=JOB, slice="S1", acceptance=BOUND)
+    turn, = _turns(world)
+    assert code == 0, row
+    assert not [part for part in turn if "subtract function" in part] and JOB in given["stdin"].decode("utf-8")
+
+
 # ---- the turn is a nudge's ------------------------------------------------------------------------------------------
 
 def test_the_turn_is_the_nudges_but_for_what_it_is_told(world, capsys):
@@ -217,6 +238,30 @@ def test_what_the_board_says_of_the_slice_decides(world, capsys, section, line, 
     got, row = _run(world.cfg, capsys, slice="S1", prompt=JOB, **given)
     assert got == code and said in row["reason"], row
     assert _turns(world) == [] and _board(world.root) == before
+
+
+def _to_blocked(root):
+    path = os.path.join(root, ".polyctl", "board.md")
+    board = _board(root).replace("- [S1] a slice · acceptance: x\n", "")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(board.replace("## blocked\n", "## blocked\n- [S1] a slice · needs: a decision\n", 1))
+
+
+@pytest.mark.parametrize("change, said", [
+    (lambda world: world.patch.setattr(W, "harness_config_hold", lambda root: "a hook nobody has seen"), "a hook nobody has seen"),
+    (lambda world: _to_blocked(world.root), "S1 is blocked"),
+])
+def test_what_changed_while_the_rotation_waited_is_read_again(world, monkeypatch, capsys, change, said):
+    world.board("queued", "- [S1] a slice · acceptance: x")
+    world.patch = monkeypatch
+
+    def rotate(cfg, argv, role):
+        change(world)
+        return {"ok": True}
+    monkeypatch.setattr(A, "rotate_if_exhausted", rotate)
+    code, row = _run(world.cfg, capsys, slice="S1", prompt=JOB)
+    assert code == 2 and said in row["reason"], row
+    assert _turns(world) == []
 
 
 def test_a_ready_item_is_started_and_the_running_one_needs_no_name(world, capsys):
@@ -392,4 +437,41 @@ def test_the_deepseek_adapter_runs_the_program_deepseek_ships(world, monkeypatch
     code, row = _run(A.load_config(world.root), capsys, prompt=JOB, slice="S1", acceptance=BOUND)
     turn, = _turns(world)
     assert code == 0 and row["turn"]["session"] == "new"
-    assert turn[:2] == ["/agents/dsh", "headless"] and turn[2].endswith(JOB) and turn[3:] == grant
+    assert turn == ["/agents/dsh", "headless", "-"] + grant        # the job is on standard input, not in the process list
+
+
+# ---- what the second reading found ----------------------------------------------------------------------------------
+
+def test_a_board_without_the_heading_is_an_answer_and_not_a_traceback(world, capsys):
+    path = os.path.join(world.root, ".polyctl", "board.md")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("# board\n\n## running\n\n## blocked\n\n## done\n")
+    code, row = _run(world.cfg, capsys, prompt=JOB, slice="S1", acceptance=BOUND)
+    assert code == 2 and "no ## queued heading" in row["reason"] and row["turn"] is None
+    assert _turns(world) == []
+
+
+def test_an_interrupt_before_the_turn_says_nothing_of_a_turn(world, monkeypatch, capsys):
+    def interrupted(*_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(A, "rotate_if_exhausted", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        cli.cmd_run(world.cfg, _args(prompt=JOB, slice="S1", acceptance=BOUND))
+    assert "the turn goes on" not in capsys.readouterr().out and _turns(world) == []
+
+
+def test_a_turn_a_cycle_ended_leaves_the_turn_started_after_it_on_record(world, capsys):
+    polled = []
+
+    class Ended(_Exited):
+        def poll(self):
+            polled.append(1)
+            if len(polled) <= 12:                             # the first seconds, waited out where it starts
+                return None
+            if len(polled) == 13:
+                W.save_state(world.root, dict(W.load_state(world.root), child_pid=5151))
+            return -9
+    world.turn = Ended
+    code, row = _run(world.cfg, capsys, prompt=JOB, slice="S1", acceptance=BOUND)
+    assert code == 1 and row["turn"]["exit"] == -9
+    assert W.load_state(world.root)["child_pid"] == 5151

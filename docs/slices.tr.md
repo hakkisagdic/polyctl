@@ -129,5 +129,6 @@ aynen sürer, push yoktur.
 | 3 | şimdi olmaz, hiçbir şey başlamadı: ağaçta çalışan biri, süren başka dilim, hold ya da kullanım sınırı; sonra yeniden sorun |
 
 `--json` standart çıktıya tek bir JSON belgesi yazar. `--model` ve `--effort` yalnız o tur içindir. Ctrl+C beklemeyi
-bitirir, turu durdurmaz; turu `polyctl hold` durdurur. Ayrıntılar
+bitirir, turu durdurmaz; turu `polyctl hold` durdurur. İş metni, adaptörü destekliyorsa ajana standart girdiden
+gider ve süreç listesinde görünmez; desteklemeyende (kiro) argüman olarak verilir. Ayrıntılar
 [İngilizce kılavuzdadır](slices.md#one-job-from-another-program).
