@@ -500,11 +500,13 @@ def _left_detached(root, tree):
             return []                                   # no commit was ever checked out there
         raise RuntimeError(f"the worktree's own log of HEAD cannot be read, and a commit on no branch would go with it: "
                            f"{exc}; keep the worktree and look at `git reflog` in it") from exc
-    # For a log that is gone, empty or closed to this user git answers with the branch's and says nothing. A worktree's
-    # begins with its creation, so it was lost, unless the person keeps no such logs; a reftable repository has no file.
+    # For a log that is gone or closed to this user git answers with the branch's and says nothing. A worktree's begins
+    # with its creation, so it was lost, unless the person keeps no such logs; a reftable repository has no file. An empty
+    # one is git's own work: `git gc` drops the entries past `gc.reflogExpire`, and what they named is let go with them.
+    why = ""
     try:
-        with open(kept, "rb") as handle:
-            why = "" if handle.read(1) else "empty"
+        with open(kept, "rb"):
+            pass
     except OSError as exc:
         why = exc.strerror or type(exc).__name__
     if why and git_text(tree, "rev-parse", "--show-ref-format") != "reftable" \
@@ -573,6 +575,7 @@ def prune_worktree(root, fact, apply=False, now=None, lane=None):
         hidden = _changes_git_hides(fact["path"])
         if hidden:
             raise RuntimeError(f"{_hidden_shown(hidden)}; keep the worktree and commit or save them first")
+        _left_detached(root, fact["path"])      # a lost log stops it here: past the archive, each try left another copy
     stamp = datetime.fromtimestamp(time.time() if now is None else now).strftime("%Y%m%d-%H%M%S")
     name = os.path.basename(os.path.normpath(fact["path"]))
     archive = os.path.join(HOME, ".polyctl", "archive", project_key(root), f"worktree-{name}-{stamp}")

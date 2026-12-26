@@ -111,6 +111,13 @@ def changes(base, tip):
     return list(zip(fields[0::2], fields[1::2]))
 
 
+def moved_tests(base, tip):
+    """The old names of the test files that git sees renamed to another test file."""
+    fields = subprocess.run(["git", "diff", "--name-status", "--find-renames", "--diff-filter=R", "-z", f"{base}..{tip}", "--", "tests"],
+                            check=True, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.split("\0")
+    return {old for old, new in zip(fields[1::3], fields[2::3]) if re.fullmatch(r"tests/test_\w+\.py", new)}
+
+
 def read(path):
     with open(path, encoding="utf-8-sig", errors="replace") as fh:
         return fh.read()
@@ -275,7 +282,7 @@ def touched(lines):
                     chosen.add(path)
                     continue
                 elif status == "D" and re.fullmatch(r"tests/test_\w+\.py", path) \
-                        and CRITICAL.search(git("show", f"{base}:{path}")[:4000]):
+                        and CRITICAL.search(git("show", f"{base}:{path}")[:4000]) and path not in moved_tests(base, tip):
                     gone.append(path)
                 if path.endswith(".md") or path.startswith("docs/"):
                     chosen.update(test for test in texts if test.startswith("tests/test_docs_"))

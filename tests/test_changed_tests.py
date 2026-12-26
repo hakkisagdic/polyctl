@@ -371,7 +371,7 @@ def _to(refs, remote="refs/heads/topic"):
     return f"{local} {tip} {remote} {base}\n"
 
 
-def _touched(root, refs, **env):
+def _touched(root, refs, critical=1, **env):
     """(the test files selected, the lines on what they leave out, the reasons for the whole suite)."""
     lines = subprocess.run([sys.executable, str(HOOKS / "changed_tests.py"), "--touched"], input=refs, cwd=str(root),
                            capture_output=True, text=True, check=True, env=dict(os.environ, **env)).stdout.splitlines()
@@ -380,7 +380,7 @@ def _touched(root, refs, **env):
         assert len(reasons) == len(lines), "a selection was printed beside the reasons it does not hold"
         return [], [], reasons
     chosen = [line for line in lines if line.startswith("tests/")]
-    assert lines[0].startswith(f"touched: {len(chosen)} of ") and lines[0].endswith(" test files, 1 of them critical")
+    assert lines[0].startswith(f"touched: {len(chosen)} of ") and lines[0].endswith(f" test files, {critical} of them critical")
     left = [line[len("touched: "):] for line in lines[1:] if not line.startswith("tests/")]
     assert len(lines) == 1 + len(left) + len(chosen)
     return [os.path.basename(path)[len("test_"):-len(".py")] for path in chosen], left, []
@@ -422,6 +422,14 @@ def test_touched_says_that_a_critical_test_was_deleted(repo):
 
     assert (chosen, reasons) == (["critical"], [])
     assert left == ["a critical test file is deleted, and nothing runs in its place: tests/test_second.py"]
+
+
+def test_touched_does_not_call_a_renamed_critical_test_deleted(repo):
+    text = "# gate: kritik\n" + "".join(f"# line {n}\n" for n in range(20))
+    _commit(repo, {"tests/test_second.py": text})
+    chosen, left, _ = _touched(repo, _to(_commit(repo, {"tests/test_second.py": None, "tests/test_renamed.py": text})), critical=2)
+
+    assert "renamed" in chosen and not any("deleted" in line for line in left)
 
 
 def test_touched_takes_the_rarest_names_first_and_says_which_it_left_out(repo):

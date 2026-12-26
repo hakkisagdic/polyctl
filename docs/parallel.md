@@ -247,7 +247,7 @@ branch, now or before a branch was checked out again, as `refs/polyctl/archive/d
 runs `git worktree prune` so no administrative file is left behind. Anything else git ignores, such as an
 `.env`, is deleted with the worktree and archived nowhere: both the dry run and the removal name it, and never print
 what it holds. A commit that `git reset`, an amend or a rebase left behind is not kept: git was told to drop it. Where
-the worktree's own log of `HEAD` cannot be read, or is gone or empty, the worktree stays, unless `core.logAllRefUpdates` is off. A commit made after polyctl read the worktree keeps it, and so does a `reviews` or `mailbox` name
+the worktree's own log of `HEAD` cannot be read, or is gone, the worktree stays, unless `core.logAllRefUpdates` is off, and the next one is looked at. A commit made after polyctl read the worktree keeps it, and so does a `reviews` or `mailbox` name
 such as `a/../notes`, which polyctl does not copy by, while that folder holds uncommitted files. `polyctl doctor` names the
 worktrees that may go, with their size on disk. A lane's worktree is listed there too, and
 kept: a lane starts at its base, so it reads as merged the moment it starts. `polyctl lane remove`

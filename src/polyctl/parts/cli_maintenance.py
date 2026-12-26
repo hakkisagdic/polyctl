@@ -1934,6 +1934,7 @@ def cmd_worktrees(cfg, args):
     apply = pruning and getattr(args, "yes", False)
     if pruning and not apply:
         print(f"{C['yellow']}dry run — add --yes to apply{C['reset']}")
+    code = 0
     for fact in facts:
         size = _human_bytes(fact["bytes"]) if fact["bytes"] is not None \
             else "gone" if not os.path.isdir(fact["path"]) else "—"
@@ -1946,8 +1947,8 @@ def cmd_worktrees(cfg, args):
                     print(f"      {'done' if apply else 'would'}: {step}")
             except (OSError, RuntimeError) as exc:
                 print(f"      {C['red']}stopped{C['reset']}: {exc}")
-                return 1
-    return 0
+                code = 1                                # this one stays; the next may go all the same
+    return code
 
 
 def _worktree_lines(cfg):
