@@ -418,6 +418,54 @@ Both commands, and the messages from starting, blocking or abandoning a slice, s
 titles, notes, move reasons and review findings with control and invisible characters
 escaped, as `polyctl board` does.
 
+### One job from another program
+
+*In polyctl since slice RUN-COMMAND: `polyctl run` hands the implementer one job in one command and answers how its
+turn ended. Before, a program that had found a job could write it on the board and had to leave the rest to
+the watchdog's next idle cycle, with no answer to read.*
+
+```bash
+polyctl run --acceptance "subtract(5, 3) is 2, and a test says so" "add a subtract function"
+polyctl run --slice claim-admission --acceptance "…" --json - < job.md   # the id is yours, the job is on standard input
+polyctl run --slice claim-admission                                      # one more turn on a slice the board holds
+polyctl run --slice claim-admission --dry-run                            # what would start, and nothing starts
+```
+
+It admits the job as `polyctl board add` does, starts its slice as `polyctl slice start` does, and starts the turn the
+watchdog's nudge starts, through the same code: the shipped adapter's command and grant, the same guards, the
+same state, so the next cycle knows the turn as its own. A job enters only with its acceptance boundary. With no
+`--slice` its id is `RUN-` and a digest of the job and the boundary, so the same job handed over twice is one slice;
+with neither, the turn is the running slice's. It grants nothing: the implementer runs its gates, another model
+reviews, the commit hook asks what it always asks, and nothing is pushed.
+
+| exit | outcome | what happened |
+|---|---|---|
+| 0 | `ended` | the turn ran and ended cleanly; `state` says whether the slice is finished, since one turn may not finish it |
+| 0 | `running` | `--wait MINUTES` ran out, and the turn goes on; `--wait 0` returns once it has started |
+| 0 | `already-done` · `would-start` | the slice is done · `--dry-run`; nothing started |
+| 1 | `failed` | the turn ended with an error, and `reason` holds its last words |
+| 2 | `refused` | nothing started, and asking again changes nothing until someone changes what `reason` names: no boundary, a blocked slice, harness configuration nobody has seen, a spent budget |
+| 3 | `not-now` | nothing started; ask again later: a turn or a person at work in the tree, another slice running, a hold, a usage limit |
+
+`--json` prints one document on standard output, whatever happened, and everything else on standard error:
+
+```json
+{"commits": ["4b825dc6…"], "exit": 0, "outcome": "ended", "reason": null, "schema": "polyctl-run/1",
+ "slice": "claim-admission", "state": "running",
+ "turn": {"adapter": "kiro", "effort": null, "exit": 0, "log": "~/.polyctl/nudge-acme-api.log", "model": null,
+          "pid": 4242, "seconds": 412, "session": "resumed"}}
+```
+
+The implementer's session is resumed. Where it has none yet, or its adapter declares no store polyctl reads, the
+turn starts one under the grant its later turns have; a session polyctl cannot tell for the implementer's is refused, as
+a nudge is. An open question, a nudge backoff and the `nudge` switch stop the watchdog's own nudges and not a run.
+The job reaches the harness on standard input where its adapter declares it, so the harness shows it in no process
+list; an adapter that declares none (kiro) takes it in an argument, and so does one whose command would lose the flag
+that `polyctl hold` knows a turn by (gemini, qwen, copilot). `polyctl run` waits in the list with its own arguments:
+give the job as `-` to keep it out of there too.
+The command is the architect's or a person's: a turn polyctl started for the implementer or a reviewer is refused.
+Ctrl+C stops the waiting and not the turn, which `polyctl hold` stops.
+
 ## A split is a pure move, proven mechanically
 
 `lib.py` and `cli.py` hold most of the code, so almost every slice touches one of them and two

@@ -54,6 +54,8 @@ TURKISH = {
     "prompt.hunt": "6dfafb32102cade4747e8ff833ee05d5591e5409948142a3bc64331b50042553",
     # Added by BUG-HUNTER-3: the heading of a file a hunt reads a piece at a time.
     "prompt.hunt-part": "5833217b32b84cb335e15a05bb269df155190347e0600bcd653e7c541c6db8c0",
+    # Added by RUN-COMMAND: what `polyctl run` tells the one turn it starts.
+    "prompt.run": "884aa982be3d206a4dca2385644c348b60c727b019948df0a652a7db1e94cedf",
     "prompt.nudge": "be7c9ffb0cb4afb9fbe10129694ef911e968ddc1299e7e0356e79a01bf4b0605",
     "prompt.nudge-parked": "ddaa03c5459c39bbecb304588aef4f67fe30245fbbf041601a1e0bd45e012b44",
     "prompt.nudge-secondary": "635dc74bb018c36284083d373ddf93cef5d2fb6d222c63dd19c698dec7ffa25a",

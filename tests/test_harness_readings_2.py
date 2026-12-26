@@ -247,6 +247,22 @@ def test_every_shipped_adapter_declares_its_unattended_arguments_and_every_comma
             assert A._headless_argv([re.sub(r"\{[a-z_]+\}", "x", part) for part in argv]), (ident, argv)
 
 
+def test_a_job_kept_off_the_command_line_leaves_a_turn_that_a_hold_still_knows():
+    """`polyctl run` moves its job to standard input, but never the flag `polyctl hold` finds the turn by."""
+    channels = {}
+    for ident, adapter in sorted(A.package_adapters().items()):
+        for block, key in (("send", "argv"), ("resume", "argv"), ("resume", "continue_last")):
+            argv = (adapter.get(block) or {}).get(key)
+            if not argv or not any("{prompt}" in part for part in argv):
+                continue
+            plan, why = A.prompt_plan([part.replace("{session}", "s1") for part in argv] if key != "argv" else argv,
+                                      "the next slice", ident, off_argv=True)
+            assert why is None and A._headless_argv(plan["argv"]), (ident, block, key, plan)
+            channels.setdefault(ident, set()).add(plan["channel"])
+    assert channels["claude-code"] == {"stdin"}
+    assert channels["gemini"] == channels["qwen"] == channels["copilot"] == {"argument"}
+
+
 def test_is_headless_reads_a_process_by_its_pid_alone(monkeypatch):
     from polyctl import procs
     vectors = {11: ["/usr/local/bin/claude", "-p", "x"], 12: ["/usr/local/bin/claude"],
@@ -340,6 +356,9 @@ def test_the_core_holds_no_declared_stop_reason_and_no_unattended_argument_where
     for path in sorted((ROOT / "src" / "polyctl").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         docs = _docstrings(tree) | _own_vocabulary(tree, protocol=path.name == "acp.py")
+        # `detect.get("headless")` names the field the arguments are declared in, and dsh's argument is that word too.
+        docs |= {id(node.args[0]) for node in ast.walk(tree) if isinstance(node, ast.Call) and node.args
+                 and ast.unparse(node.func) == "detect.get"}
         found += [f"{path.name}:{node.lineno} {node.value!r}" for node in ast.walk(tree)
                   if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs
                   and node.value in reasons]

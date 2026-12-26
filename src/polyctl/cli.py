@@ -50,6 +50,7 @@ A._part("cli_authors", globals())
 
 
 A._part("cli_project", globals())
+A._part("cli_run", globals())
 
 
 A._part("cli_checks", globals())
@@ -292,6 +293,21 @@ def build_parser(root=None, prog=None):
     sls.add_argument("--open", action="store_true", help="only the open ones: running, blocked, queued, inbox, "
                                                          "verified")
     sls.set_defaults(fn=cmd_slices)
+    rn = sub.add_parser("run", help="hand the implementer one job: one turn on one slice, through the watchdog's guards; "
+                                    "exit 0 ran, 1 failed, 2 refused, 3 not now")
+    rn.add_argument("prompt", nargs="?", help="the job, in words; `-` reads it from standard input")
+    rn.add_argument("--slice", help="the board item it is for (default with --acceptance: an id made from the job; "
+                                    "without: the running slice)")
+    rn.add_argument("--acceptance", help="what the work must meet: admits the job as a new item when the board does not "
+                                         "hold it")
+    rn.add_argument("--model", help="the model of this turn alone")
+    rn.add_argument("--effort", help="the effort of this turn alone")
+    rn.add_argument("--wait", type=_wait_minutes, metavar="MINUTES",
+                    help="return after this long and leave the turn running (default: wait until it ends; 0: return "
+                         "once it has started)")
+    rn.add_argument("--dry-run", action="store_true", help="say what would start, and start, admit and move nothing")
+    rn.add_argument("--json", action="store_true", help="print the result as one JSON document on standard output")
+    rn.set_defaults(fn=cmd_run)
     ak = sub.add_parser("ask", help="pose a decision, answerable in one tap")
     ak.add_argument("question", nargs="?")
     ak.add_argument("options", nargs="*")

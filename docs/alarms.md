@@ -228,6 +228,8 @@ resume would send and writes nothing. A silence under the threshold changes noth
   still goes to the channels below, and keyflip's `notify.log` says why. Without keyflip it is an
   `osascript` notification, which macOS shows as Script Editor's. *In polyctl since slice
   NOTIFY-KEYFLIP.*
+- An alarm that no channel showed - no banner, no Telegram, no ntfy - is recorded as not sent, with
+  `[no channel showed it]`, and the next cycle tries again. *Added by NOTIFY-UNSEEN.*
 - Telegram: `polyctl telegram setup` — see [telegram.md](telegram.md). An alarm's text is sent
   as written, so an underscore in a report's name cannot make the phone refuse the message
   as broken markup.

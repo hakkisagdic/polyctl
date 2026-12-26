@@ -104,3 +104,33 @@ park eder, `polyctl slice abandon` vazgeçilen işi kayıtta tutar.
 `polyctl slice status` ve `polyctl slices` durumu ve geçmişi gösterir.
 Mevcut boyut eşikleri, tur bütçesi, yaşam döngüsü ve saf taşıma ispatının
 ayrıntıları [İngilizce dilim kılavuzundadır](slices.md).
+
+## Başka bir programdan tek iş
+
+`polyctl run`, uygulayıcıya tek komutla bir iş verir ve turun nasıl bittiğini söyler:
+
+```bash
+polyctl run --acceptance "subtract(5, 3) 2 verir ve bunu söyleyen bir test vardır" "subtract işlevini ekle"
+polyctl run --slice claim-admission --acceptance "…" --json - < is.md   # kimlik sizden, iş standart girdiden
+polyctl run --slice claim-admission                                     # panodaki dilime bir tur daha
+polyctl run --slice claim-admission --dry-run                           # ne başlardı; hiçbir şey başlamaz
+```
+
+İş panoya kabul sınırıyla girer, sınırsız iş alınmaz. Tur, watchdog'un dürtmesiyle aynı koddan başlar: aynı
+komut, aynı yetki, aynı korumalar. `--slice` yoksa kimlik işten ve sınırdan üretilir, böylece aynı iş iki kez
+verilince tek dilim olur. Komut yetki vermez: gate'ler, başka modelin gözden geçirmesi ve commit hook'u
+aynen sürer, push yoktur.
+
+| çıkış | anlamı |
+|---|---|
+| 0 | tur çalıştı ve temiz bitti (`ended`), `--wait` doldu ve tur sürüyor (`running`), dilim zaten bitmiş (`already-done`) ya da `--dry-run`; işin bitip bitmediğini `state` söyler |
+| 1 | tur hatayla bitti; son sözleri `reason` alanındadır |
+| 2 | reddedildi; `reason`'daki şey değişmeden yeniden sormak bir şey değiştirmez |
+| 3 | şimdi olmaz, hiçbir şey başlamadı: ağaçta çalışan biri, süren başka dilim, hold ya da kullanım sınırı; sonra yeniden sorun |
+
+`--json` standart çıktıya tek bir JSON belgesi yazar. `--model` ve `--effort` yalnız o tur içindir. Ctrl+C beklemeyi
+bitirir, turu durdurmaz; turu `polyctl hold` durdurur. İş metni, adaptörü destekliyorsa ajana standart girdiden
+gider, ajanın süreci onu listede göstermez; desteklemeyende (kiro) ve `polyctl hold`'un turu tanıdığı bayrağı
+yitirecek olanda (gemini, qwen, copilot) argüman olarak verilir. `polyctl run`'ın kendi argümanı listede durur; işi
+oradan da uzak tutmak için `-` ile verin. Ayrıntılar
+[İngilizce kılavuzdadır](slices.md#one-job-from-another-program).
