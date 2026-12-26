@@ -428,24 +428,37 @@ def notify(title, msg, root=None, key=None, window=1800, audience=None, level=No
         channel_cfg = A.load_config(root) if root else None
     except Exception:
         channel_cfg = None
-    desktop_notify(title, safe, channel_cfg)
-    phone_text = f"*{title}*\n{_markdown_plain(msg)}"
-    try:
-        from . import telegram
-        # The message as written, as the resume notice is sent: it can name a report, and one stray
-        # underscore in a name makes the phone refuse the whole message as markup (WAITING-ONE-ALARM).
-        telegram.send(phone_text, root)
-    except Exception:
-        pass                                # a phone being unreachable is not a failure
-    try:
-        from . import ntfy
-        ntfy.send(phone_text, root, level=ring)
-    except Exception:
-        pass
+    # The message as written, as the resume notice is sent: it can name a report, and one stray
+    # underscore in a name makes the phone refuse the whole message as markup (WAITING-ONE-ALARM).
+    if not _ring(title, safe, channel_cfg, f"*{title}*\n{_markdown_plain(msg)}", root, level=ring):
+        # Nobody saw it: not a ring, and not a sent row, which would keep the next one quiet for the window.
+        if root:
+            A.record_notice(root, title, f"{msg} [no channel showed it]", sent=False, key=key, evidence=evidence)
+        return False
     A.alarm_rang(project, key, what=what)
     if root:
         A.record_notice(root, title, msg, sent=True, key=key, evidence=evidence)
     return True
+
+
+def _ring(title, desktop_text, cfg, phone_text, root, level=None):
+    """Ring the desktop, Telegram and ntfy; True when at least one of them says it showed or took the message.
+
+    A channel that is not set up, is unreachable or has no permission is not a failure of the caller, but
+    an alert none of them took was seen by nobody (NOTIFY-UNSEEN).
+    """
+    shown = bool(desktop_notify(title, desktop_text, cfg))
+    try:
+        from . import telegram
+        shown = bool(telegram.send(phone_text, root)) or shown
+    except Exception:
+        pass                                # a phone being unreachable is not a failure
+    try:
+        from . import ntfy
+        shown = bool(ntfy.send(phone_text, root, level=level)) or shown
+    except Exception:
+        pass
+    return shown
 
 
 def _written_in(root):
@@ -3332,20 +3345,10 @@ def announce_resume(root, owed, dry_run=False, now=None):
     if not named:
         A.record_notice(root, title, msg, sent=False, key="resume")
     elif audience == "human":
-        desktop_notify(title, lines[0].replace('"', "'")[:200], cfg)
-        phone_text = f"*{_markdown_plain(title)}*\n{_markdown_plain(msg)}"
-        try:
-            from . import telegram
-            telegram.send(phone_text, root)
-        except Exception:
-            pass
-        try:
-            from . import ntfy
-            ntfy.send(phone_text, root)
-        except Exception:
-            pass
-        A.record_notice(root, title, msg, sent=True, key="resume", named=named)
-        for item in items:
+        shown = _ring(title, lines[0].replace('"', "'")[:200], cfg,
+                      f"*{_markdown_plain(title)}*\n{_markdown_plain(msg)}", root)
+        A.record_notice(root, title, msg if shown else f"{msg}\n[no channel showed it]", sent=shown, key="resume", named=named)
+        for item in items if shown else ():
             if item["key"]:
                 A.alarm_rang(project, item["key"], now, what=item.get("what"))   # it rang once, for what it said
             if item["key"] and item["red"]:
