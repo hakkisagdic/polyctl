@@ -760,6 +760,48 @@ def session_to_resume(cfg, role):
     return None, state["why"] or f"the {role}'s session is {state['how']}"
 
 
+def may_start_session(cfg, role):
+    """Whether a turn of this role may start a session of its own: only where it has none to resume (RUN-COMMAND).
+
+    None yet in the store its adapter declares, or no store polyctl reads, so that every turn stands alone. A session
+    that is there and cannot be told for this role's - ambiguous, read beside a role that is not settled, a pin that
+    was refused - is a person's to settle, and one more session beside it would settle nothing.
+    """
+    block = cfg.get(role) if isinstance(cfg.get(role), dict) else {}
+    if not block or session_to_resume(cfg, role)[0]:
+        return False
+    state = session_state(cfg, role) or {}
+    return state.get("how") == "unresolved" and not state.get("session")
+
+
+def role_session_ids(cfg, role):
+    """The ids of the sessions a role's store holds for it now; none where its adapter declares no store polyctl reads."""
+    block = cfg.get(role) if isinstance(cfg.get(role), dict) else {}
+    ident = block_adapter(block) if block else None
+    if not ident or _declared_store(ident).get("kind") not in ("workspace-meta", "escaped-cwd"):
+        return set()
+    return {row["session"] for row in _role_rows(role, ident, _role_cwd(cfg.get("root") or "", role, block))}
+
+
+def settle_started_session(cfg, role, known):
+    """Record the session a turn polyctl started has made, the one its store holds now and did not in `known`; True when
+    it did (RUN-COMMAND).
+
+    Beside another role's sessions in the same store it could not be told for this role's afterwards, and nothing
+    would resume it. Two new ones say nothing of whose they are, and neither is recorded.
+    """
+    block = cfg.get(role) if isinstance(cfg.get(role), dict) else {}
+    ident = block_adapter(block) if block else None
+    if not ident or _declared_store(ident).get("kind") not in ("workspace-meta", "escaped-cwd"):
+        return False
+    root = cfg.get("root") or ""
+    cwd = _role_cwd(root, role, block)
+    new = [row for row in _role_rows(role, ident, cwd) if row["session"] not in known]
+    if len(new) != 1:
+        return False
+    return record_session(root, role, dict(new[0], adapter=ident, cwd=cwd))
+
+
 # ── transcript ────────────────────────────────────────────────────────────────
 
 def _open_regular(path):

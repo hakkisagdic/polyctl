@@ -89,6 +89,8 @@ pre-commit hook'u başka her commit'i reddeder; push asla yetkilendirilmez
   oraya yazdığı hook'lar ya da talimatlar bir kişinin okumasını beklerken de değil (`polyctl harness seen`).
 - **Durmaz.** Önceden yetkilendirilmiş işlerden oluşan bir board: seni bekleyen dilim sebebiyle
   park edilir, kuyruk boşalınca onu doldurması için mimar uyandırılır.
+- **Programdan iş alır.** `polyctl run --acceptance "…" "<iş>"` uygulayıcıya tek iş verir; cevabı bir çıkış kodu ve
+  `--json` ile tek bir belgedir ([dilimler](docs/slices.tr.md#başka-bir-programdan-tek-iş)).
 - **Telafi eder.** Atladığın bir gözden geçirme kaydedilir; `polyctl catchup` inen aralığı sonradan
   başka aileden bir gözden geçirene inceletir.
 - **Şartnameyi denetler.** `polyctl spec check <slice>` zorunlu bölümleri, test bağlantılarını

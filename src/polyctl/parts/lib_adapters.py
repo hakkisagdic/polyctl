@@ -857,6 +857,26 @@ def unattended_flags(adapter, argv):
     return [], None
 
 
+def first_turn_argv(adapter):
+    """The argv template of an implementer turn in a session of its own: the adapter's `send`, granted what its resume
+    is (RUN-COMMAND).
+
+    An allowlist lives in `resume` where an adapter has one, and `send` carries none: started as it stands, the first
+    turn would be given `trust_all`, a wider grant than every turn after it. It carries `options.implementer_tools`
+    in the harness's own flag instead. Where resume has no allowlist, `unattended_flags` decides for both alike.
+    """
+    options = (adapter or {}).get("options") or {}
+    send = (adapter or {}).get("send") if isinstance((adapter or {}).get("send"), dict) else {}
+    resume = (adapter or {}).get("resume") if isinstance((adapter or {}).get("resume"), dict) else {}
+    argv = [str(part) for part in send.get("argv") or []]
+    if not argv or carries_scope(argv) or not carries_scope(resume.get("argv")):
+        return argv
+    flag, tools = options.get("allowed_tools"), options.get("implementer_tools")
+    if not isinstance(flag, list) or not isinstance(tools, str) or not tools:
+        return []                       # nothing narrows it as its resume is narrowed, so nothing starts
+    return argv + [str(part).replace("{tools}", tools) for part in flag]
+
+
 def _flag_pairs(parts):
     """[(flag, value or None)] of an argv fragment: each flag, with the word after it when that is no flag."""
     parts = [str(part) for part in parts or []]
@@ -2913,7 +2933,7 @@ def _batch_argv(plan, argv):
     return list(argv[:start]) + list(arguments) + list(argv[stop:]), None
 
 
-def prompt_plan(template, prompt, adapter_id=None, detached=False, env=None):
+def prompt_plan(template, prompt, adapter_id=None, detached=False, env=None, off_argv=False):
     """How a prompt reaches the command an argv template runs: (plan, None), or (None, why it cannot) (PROMPT-CHANNEL).
 
     The prompt stays in its argument while the command fits (`argument_overflow`). Past that it goes where
@@ -2927,6 +2947,10 @@ def prompt_plan(template, prompt, adapter_id=None, detached=False, env=None):
     of the arguments the channel put in, and the prompt. It also holds `batch`, how a batch program on
     Windows is handed the prompt whatever its size, as `_batch_stdin` reads it from the same adapter: the
     program is known only once the command is resolved, so `prompt_input` decides (WINDOWS-CMD-CHANNEL).
+    With `off_argv` a prompt that fits goes on standard input too where the adapter declares it, and stays in its
+    argument where it does not: everyone on the machine can read a command line while its process runs. It also
+    stays where the move would take away the argument that shows a turn started without a person (`gemini
+    --prompt`): `polyctl hold` knows the turn by it, and a turn that cannot be stopped is the worse of the two.
     """
     template = list(template or [])
     text = str(prompt)
@@ -2936,21 +2960,20 @@ def prompt_plan(template, prompt, adapter_id=None, detached=False, env=None):
     plan = {"argv": template, "channel": "argument", "run": None, "prompt": text,
             "batch": _batch_stdin(template, ident, adapter, capability)}
     overflow = argument_overflow([str(part).replace("{prompt}", text) for part in template], env)
+    block = (adapter.get(capability) if isinstance(adapter, dict) else None) or {}
+    block = block if isinstance(block, dict) else {}
     if overflow is None:
-        return plan, None
+        moved = _declared_plan(plan, block, "stdin") if off_argv else None
+        return (moved if moved and _headless_argv(moved["argv"]) else plan), None
     size = f"the prompt is {len(text.encode(UTF8, 'replace'))} bytes, and {overflow}"
     if not isinstance(adapter, dict):
         return None, (f"{size}; " + (f"{ident} is no adapter polyctl ships" if ident else "no adapter polyctl ships runs this "
                                      "command") + ", and only a shipped adapter declares another channel")
-    block = adapter.get(capability) if isinstance(adapter.get(capability), dict) else {}
     declared = [channel for channel in PROMPT_CHANNELS if isinstance(block.get(channel), dict)]
     for channel in declared:
-        replaces, replacement = block[channel].get("replaces"), block[channel].get("with")
-        at = _argument_run(template, replaces)
-        if (detached and channel == "file") or at is None or not isinstance(replacement, list):
-            continue
-        argv = template[:at] + [str(part) for part in replacement] + template[at + len(replaces):]
-        return dict(plan, argv=argv, channel=channel, run=(at, at + len(replacement))), None
+        moved = None if detached and channel == "file" else _declared_plan(plan, block, channel)
+        if moved:
+            return moved, None
     if not declared:
         return None, f"{size}; adapter {ident} declares no other channel for `{capability}` (`stdin` or `file`)"
     if detached and declared == ["file"]:
@@ -2959,6 +2982,17 @@ def prompt_plan(template, prompt, adapter_id=None, detached=False, env=None):
     return None, (f"{size}; this command does not carry the arguments adapter {ident} replaces for `{capability}` ("
                   + "; ".join(" ".join(str(part) for part in block[channel].get("replaces") or [])
                               for channel in declared) + ")")
+
+
+def _declared_plan(plan, block, channel):
+    """`plan` with its prompt on `channel` as an adapter's block declares it, or None when it declares none this command has."""
+    said = block.get(channel) if isinstance(block.get(channel), dict) else {}
+    replaces, replacement = said.get("replaces"), said.get("with")
+    at = _argument_run(plan["argv"], replaces)
+    if at is None or not isinstance(replacement, list):
+        return None
+    argv = plan["argv"][:at] + [str(part) for part in replacement] + plan["argv"][at + len(replaces):]
+    return dict(plan, argv=argv, channel=channel, run=(at, at + len(replacement)))
 
 
 def prompt_input(plan, root=None, argv=None):

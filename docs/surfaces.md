@@ -40,6 +40,7 @@ no value is left out.
 | `authority-granted` | `polyctl commit-ok` grants | `token`, `verification`, `review`, `waiver`, `index_tree` |
 | `mail-sent` | polyctl writes a message into the mailbox | `message` (its file name), `kind`, `from`, `to` |
 | `nudge` | the watchdog starts the implementer's turn | `pid`, `attempt`, and `exit` when the turn ended within its first seconds |
+| `run` | `polyctl run` starts the implementer's turn | `pid`, `slice`, `model` and `effort` when given, and `exit` when the turn ended within its first seconds |
 | `wake` | the watchdog wakes the architect | `why` (`reports` or `refill`), `pid`, `reports` or `queue`, and `retried` when a wake before it failed |
 
 What the log leaves out is on the record elsewhere: a refused `polyctl commit-ok` stays in the authority

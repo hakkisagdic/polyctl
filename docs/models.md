@@ -16,16 +16,23 @@ polyctl role set reviewer claude-code --model <model>           # the reviewer, 
 An effort the adapter does not list in its `effort_values` is refused for a reviewer and left
 out of the implementer's nudge, with a note.
 
-Not built yet: reading or changing them while a project runs, and a one-turn override.
+One turn can run on another model or effort, with no lasting change:
 
-<!-- not built: polyctl has no model, effort or run command -->
+```bash
+polyctl run --slice <id> --model <model> --effort <effort> "<job>"   # one turn only; the configuration stays as it is
+```
+
+A model or an effort the implementer's adapter has no flag for, and an effort it does not list, is refused
+and nothing starts. [slices.md](slices.md#one-job-from-another-program) has the rest of the command.
+
+Not built yet: reading or changing them while a project runs.
+
+<!-- not built: polyctl has no model or effort command -->
 ```bash
 polyctl model                          # what the implementer is running now
 polyctl model list                     # models the adapter's CLI reports
 polyctl model set gpt-5.6-sol          # for subsequent turns
 polyctl effort set max                 # low | medium | high | xhigh | max (adapter-clamped)
-
-polyctl run --model <m> --effort <e> "<prompt>"   # one turn only, no persistent change
 ```
 
 In the design, values are clamped to the adapter's `effort_values`, so a profile written

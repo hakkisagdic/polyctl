@@ -33,8 +33,10 @@ Run it from cron/launchd every couple of minutes, or once by hand.
     polyctl-watchdog --root ~/work/project --dry-run  # decide, change nothing
 """
 import argparse
+import contextlib
 from contextvars import ContextVar
 import hashlib
+import io
 import json
 import math
 import os
@@ -3487,6 +3489,271 @@ def run_pr_watch(root, cfg, dry_run):
             pass
 
 
+# ---- one turn of the implementer: composed, checked and started in one place (RUN-COMMAND) -----
+#
+# The watchdog's nudge and `polyctl run` start the same turn: the shipped adapter's command, its grant for a
+# turn nobody attends, its checks and its record. Only what the turn is told, and when one may start, differ.
+
+
+def round_budget_state(root, cfg):
+    """(rounds, budget, whether the architect re-specified the slice since its newest review)."""
+    budget = S.get(cfg, "round_budget")
+    revs = A.reviews(root, cfg["reviews"], limit=1)
+    intervened = False
+    if revs:
+        # Only the architect re-specifies a slice; any other mail, the watchdog's own
+        # included, is not an intervention (audit). Files can be acknowledged while
+        # this reads them.
+        try:
+            rev_mt = os.path.getmtime(os.path.join(root, cfg["reviews"], revs[0][0]))
+        except OSError:
+            rev_mt = time.time()
+        for m in A.mailbox(root, cfg["mailbox"]):
+            if not A.from_architect(m, cfg):
+                continue
+            try:
+                newer = os.path.getmtime(os.path.join(root, cfg["mailbox"], m)) > rev_mt
+            except OSError:
+                continue
+            if newer:
+                intervened = True
+                break
+    return A.rounds(root, cfg["reviews"]), budget, intervened
+
+
+def implementer_turn(root, cfg, prompt, model=None, effort=None, fresh=False, off_argv=False):
+    """(the implementer's command as it would start, None), or (None, (code, why)) when it cannot be composed.
+
+    `model` and `effort` stand in for the implementer block's, for this turn alone; one its adapter has no flag for,
+    or an effort it does not list, stops the turn (`option`), where the block's own is left out as before. With
+    `fresh`, an implementer that has no session yet, or whose adapter declares no session store polyctl reads, starts
+    one with the adapter's `send` under the grant its resume carries; a session polyctl cannot tell for the
+    implementer's is never passed over so (SESSION-IDENTITY). With `off_argv` the prompt goes on standard input
+    where the adapter takes one: it carries a caller's words. Nothing is started, written or told here.
+    """
+    impl = cfg.get("implementer") or {}
+    # Past what one argument carries, the prompt goes on standard input where the implementer's
+    # adapter declares it may; a detached turn takes no file polyctl would remove after it (PROMPT-CHANNEL).
+    # A batch program on Windows takes it there whatever its size, and one whose adapter declares no
+    # standard input is not started: prompt_input decides once argv[0] is resolved (WINDOWS-CMD-CHANNEL).
+    # A grant the resume carries of its own admits what a command rewriter makes of each command it
+    # names, as the one options.unattended appends does (GRANTS-RTK). The turn is composed from the
+    # adapter the package ships, never from the user's or the project's layer, which an agent can
+    # write (TURN-ARGV).
+    shipped = A.turn_adapter(impl.get("adapter"))
+    if shipped is None:
+        return None, ("adapter", A.turn_refusal("implementer", impl.get("adapter"), []))
+    # Only a session that is the implementer's is resumed: pinned, recorded, or found where no other
+    # role's sessions are kept beside it. One read beside a role that is not settled is not (SESSION-IDENTITY).
+    sess, withheld = A.session_to_resume(cfg, "implementer")
+    first = bool(fresh and not sess and A.may_start_session(cfg, "implementer"))
+    template = A.first_turn_argv(shipped) if first else (shipped.get("resume") or {}).get("argv") or []
+    plan, refused = A.prompt_plan(A.admit_rewrites(template)[0], prompt, impl.get("adapter"), detached=True,
+                                   off_argv=off_argv)
+    if refused:
+        return None, ("prompt", refused)
+    if not sess and not first:
+        return None, ("session", withheld)
+    argv = [x.replace("{session}", sess or "").replace("{prompt}", prompt) for x in plan["argv"]]
+    if not argv:
+        return None, ("command", "adapter has no resume command")
+
+    # Resolve the CLI and hand the child a usable PATH — see child_path(). Never a program the current
+    # directory holds, which Windows looks in before PATH (WINDOWS-NO-CWD-EXEC), nor one inside the tree (ROUTE-ARGV).
+    search = child_path()
+    resolved = A.program_path(argv[0], path=A.outside_repository(search, root))
+    if not resolved:
+        return None, ("binary", (argv[0], search))
+    named, argv[0] = argv[0], resolved
+    # What a turn nobody attends starts with: the grant its adapter declares for one, or its
+    # trust_all, and only when the resume carries no allowlist of its own - appending
+    # --dangerously-skip-permissions on top of --allowedTools would silently override the
+    # narrower grant. A flag that turns off the harness's own sandbox waits for a person, and the
+    # permission mode is the one the adapter pins, whatever a person's settings default to (GRANTS-PINNED).
+    added, added_why = A.unattended_flags(shipped, argv)
+    bypass = A.bypass_refusal(shipped, added, cfg)
+    if bypass:
+        return None, ("bypass", bypass)
+    argv += added
+    argv, pinned = A.pinned_argv(argv, "implementer")
+    if pinned:
+        added = added + pinned
+        added_why = "; ".join(filter(None, [added_why, "the implementer's command names no permission mode, "
+                                                       "so polyctl appends the one its adapter pins"]))
+    # The project chooses the implementer's model and effort in its config; the
+    # adapter says how to spell them. Nothing is appended for an adapter that
+    # has no such option, or declares it null: one with no flag for it (TURN-ARGV).
+    opts = shipped.get("options") or {}
+    values = {}
+    for key, asked in (("model", model), ("effort", effort)):
+        val = values[key] = asked or impl.get(key)
+        listed = opts.get("effort_values") if key == "effort" else None
+        if asked and not isinstance(opts.get(key), list):
+            return None, ("option", f"{impl.get('adapter')} has no flag for a turn's {key}, so --{key} cannot be honoured")
+        if asked and listed and val not in listed:
+            return None, ("option", f"{impl.get('adapter')} takes no effort {val!r}: it takes {', '.join(listed)}")
+        if val and isinstance(opts.get(key), list) and not any(str(a).startswith(f"--{key}") for a in argv):
+            if listed and val not in listed:
+                print(f"effort {val!r} not in {listed}; ignored")
+                continue
+            argv += [x.replace("{" + key + "}", str(val)) for x in opts[key]]
+    return {"argv": argv, "named": named, "plan": plan, "prompt": prompt, "session": sess, "search": search,
+            "added": added, "why": added_why, "model": values["model"], "effort": values["effort"],
+            "first": first}, None
+
+
+def turn_stopped_now(root, cfg, adapter, st, idle_seconds, running=False):
+    """Why a turn someone asks for may not start in this tree now: (code, why), or None (RUN-COMMAND).
+
+    The guards of the cycle that hold for any turn, whoever asks for it, in the cycle's order; it reads and starts,
+    reaps, parks and rings nothing. `later` is a state that passes - a hold, a turn at work, a spent window - and
+    `refused` one that a person or the architect ends. What makes a nudge useless - nothing to continue, an open
+    question, a backoff - does not stop a turn that brings its own work. `running` says the turn continues a slice
+    under `running`, whose round budget is then asked too.
+    """
+    held = A.hold_state(root)
+    if held:
+        return "later", f"held by {held.get('by')} for {held.get('minutes')}m: {held.get('reason', '')}"
+    try:
+        _FACTS.pop("slice_budget", None)
+        with contextlib.redirect_stdout(io.StringIO()):       # its dry words are a cycle's, not this command's
+            over = slice_budget(root, cfg, dry_run=True)
+        if over:
+            read = (_FACTS.get("slice_budget") or {}).get("readings") or {}
+            said = "; ".join(f"{item}: {reading}" for item, reading in read.items())
+            return "refused", ("a running slice is past the budget it was given, or a reading its budget needs is missing"
+                               + (f" ({said})" if said else ""))
+        # A turn in this tree, a person's session among them; an agent nobody can place may be one (#71).
+        gone = set(A.orphans(root, adapter))
+        writers = [pid for pid in A.agent_pids(root, adapter) if pid not in gone]
+        if writers or child_alive(st):
+            return "later", (f"{len(A.process_trees(writers)) if writers else 1} agent turn(s) already in this tree"
+                             + (f" ({', '.join(str(pid) for pid in writers[:6])})" if writers else ""))
+        unplaced = A.unplaced_agent_pids(root, adapter)
+        if unplaced:
+            return "later", f"{len(unplaced)} agent process(es) cannot be placed in a tree, and one may be this tree's"
+    except TableUnreadable as exc:
+        return "later", str(exc)
+    msgs, _ = A.session_paths(cfg)
+    if msgs and os.path.exists(msgs):
+        # No process of it is here, and the session may still be at work where this machine cannot see it.
+        wrote = A.last_write(msgs, A.transcript_shape(adapter))
+        ours = wrote <= float(st.get("turn_exit_at") or 0) + 2      # its last turn was polyctl's, and polyctl saw it end
+        if time.time() - wrote < idle_seconds and not ours and not A.turn_ended(cfg):
+            return "later", f"the implementer's session wrote {int(time.time() - wrote)}s ago and has not ended its turn"
+    elsewhere = A.working_elsewhere(cfg, idle_seconds)
+    if elsewhere:
+        return "later", f"the implementer is working in {elsewhere['name']}"
+    now, park = time.time(), st.get("quota_park") if isinstance(st.get("quota_park"), dict) else None
+    until = float((park or {}).get("until") or 0)
+    stop = usage_limit_stop(cfg, st, adapter)
+    if stop and stop["at"] > float(st.get("quota_resumed") or 0):
+        until = max(until, quota_park_for(stop, [], now, S.get(cfg, "watchdog.quota_retry_hours") * 3600)["until"])
+    if until > now:
+        return "later", f"the implementer stopped on its usage limit; not before {_when(until)}"
+    if not quota_ok(A.metered_adapter(cfg)):
+        return "later", "the implementer's provider has no headroom left"
+    degraded = provider_degraded(root)
+    if degraded:
+        return "later", f"the provider is degraded ({degraded})"
+    if running:
+        rounds, budget, respecified = round_budget_state(root, cfg)
+        if rounds > budget and not respecified:
+            return "refused", (f"the slice is over its round budget ({rounds}/{budget}): the architect re-specifies it, "
+                               "splits it or gives it to another actor")
+    unseen = harness_config_hold(root) or turn_hold(root, cfg, "implementer")
+    return ("refused", unseen) if unseen else None
+
+
+def implementer_turn_refusal(root, cfg, turn):
+    """Why a composed implementer turn may not start as it stands, or None (TURN-ARGV)."""
+    return A.turn_refusal("implementer", (cfg.get("implementer") or {}).get("adapter"), [turn["named"]] + turn["argv"][1:],
+                          root=root, resolved=turn["argv"][0], search=turn["search"],
+                          values={"session": turn["session"], "model": turn["model"], "effort": turn["effort"]},
+                          prompt=turn["prompt"])
+
+
+def start_implementer_turn(root, cfg, st, turn, size, kind="nudge", data=None):
+    """Start a composed turn and wait out its first seconds: ({"proc", "exit", "log", "at"}, None) or (None, (code, why)).
+
+    `exit` is None for a turn that outlived them. The turn, its process and what the work looked like before it are in
+    the watchdog's state `st`, saved here, whoever asked for it: the next cycle knows the turn as its own.
+    """
+    # Never discard the child's output. A nudge that dies on an expired login or
+    # an exhausted plan looks exactly like an agent that ignored us, and the
+    # difference is the only thing worth knowing at that moment.
+    key = A.project_key(root)
+    log_path = os.path.join(STATE_DIR, A.project_file_name("nudge-log", key))
+    os.makedirs(STATE_DIR, exist_ok=True)
+    env = dict(os.environ, PATH=turn["search"], POLYCTL_ROLE="implementer")
+    added = turn["added"]
+    if not record_turn_flags(root, "implementer", added, turn["why"]):
+        return None, ("flags", "the flags added to the implementer's command could not be recorded")
+    held = A.hold_state(root)
+    if held:
+        return None, ("held", held.get("by"))
+    given, refused = A.prompt_input(turn["plan"], root, turn["argv"])
+    if refused:
+        return None, ("prompt", refused)
+    # A child can finish its useful work inside the startup wait (TRIAGE-2-MEDIUM).
+    nudged_fp = A.work_fingerprint(root)
+    nudged_inputs = A.nudge_inputs(root, cfg)
+    with open(log_path, "a", encoding=UTF8) as log:
+        # A run's header is a nudge's: what reads this log finds the last turn by it.
+        log.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} nudge"
+                  f"{' (added: ' + ' '.join(added) + ')' if added else ''} ===\n")
+        log.flush()
+        try:
+            proc = subprocess.Popen(given["argv"], cwd=root, env=env,
+                                    stdin=subprocess.DEVNULL if given["stdin"] is None else given["stdin"],
+                                    stdout=log, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        finally:
+            A.release_prompt(given)
+    # The turn is on record before its first seconds are waited out: a cycle cut off in them left a turn
+    # running in a session of its own that no state named, and the next cycle cut the log it still wrote
+    # (JOURNAL-3-3).
+    try:
+        child_start = A._process_start(proc.pid, refresh=True)
+    except Exception:
+        child_start = None
+    began = time.time()
+    st.update(child_pid=proc.pid, child_start=child_start, last_nudge=began)
+    save_state(root, st)
+
+    # Give it a moment to fail. A healthy turn runs for minutes; anything that
+    # exits within seconds died rather than started.
+    early = None
+    for _ in range(12):
+        time.sleep(1)
+        if proc.poll() is not None:
+            early = proc.returncode
+            break
+
+    # A turn someone asked for is no nudge the agent ignored: the backoff counts from it.
+    st.update(attempts=st.get("attempts", 0) + 1 if kind == "nudge" else 0, last_nudge=time.time(),
+              last_size=size, child_pid=proc.pid, child_start=child_start,
+              last_fingerprint=nudged_fp,
+              nudge_size=size, nudge_fingerprint=nudged_fp,
+              nudge_inputs=nudged_inputs)
+    # Told once its first seconds are over, with the exit of a turn that did not outlive them (EVENTS-LOG).
+    A.emit_event(root, kind, dict(data or {"attempt": st["attempts"]}, pid=proc.pid, exit=early))
+    return {"proc": proc, "exit": early, "log": log_path, "at": began}, None
+
+
+def turn_failed(st, log_path, code):
+    """Put a turn that ended with `code` on the state as the last error; the end of what it wrote, redacted."""
+    tail = ""
+    try:
+        with open(log_path, encoding=UTF8) as fh:
+            tail = A.redact(" ".join(fh.read().strip().split("\n")[-3:])[-300:])
+    except OSError:
+        pass
+    st.pop("child_pid", None)                 # it is gone; do not guard on a dead pid
+    st["last_error"] = {"at": time.time(), "code": code, "tail": tail}
+    return tail
+
+
 def _cycle_impl(args, root):
     # The silence this cycle ends is read before its own heartbeat overwrites it.
     silence = A.heartbeat_age(root)
@@ -3995,28 +4262,7 @@ def _cycle_impl(args, root):
     # Unless the architect has already intervened: a coordination message newer
     # than the newest review means the slice was re-specified, and the budget
     # applies to the old specification, not the new one.
-    rn = A.rounds(root, cfg["reviews"])
-    budget = S.get(cfg, "round_budget")
-    intervened = False
-    revs_all = A.reviews(root, cfg["reviews"], limit=1)
-    if revs_all:
-        # Only the architect re-specifies a slice; any other mail, the watchdog's own
-        # included, is not an intervention (audit). Files can be acknowledged while
-        # this reads them.
-        try:
-            rev_mt = os.path.getmtime(os.path.join(root, cfg["reviews"], revs_all[0][0]))
-        except OSError:
-            rev_mt = time.time()
-        for m in A.mailbox(root, cfg["mailbox"]):
-            if not A.from_architect(m, cfg):
-                continue
-            try:
-                newer = os.path.getmtime(os.path.join(root, cfg["mailbox"], m)) > rev_mt
-            except OSError:
-                continue
-            if newer:
-                intervened = True
-                break
+    rn, budget, intervened = round_budget_state(root, cfg)
     if rn > budget and not intervened:
         notify(f"{project}: over budget", f"round {rn}/{budget} — re-specify, split or change actor", root, audience="architect")
         print(f"over budget ({rn}/{budget}); notified instead of nudging")
@@ -4100,77 +4346,33 @@ def _cycle_impl(args, root):
         # A person is in these files right now. Say so in the prompt; the
         # implementer keeps away from them for this turn.
         prompt += language.text(cfg, "prompt.nudge-editing", paths=", ".join(fe[:8]))
-    # Past what one argument carries, the prompt goes on standard input where the implementer's
-    # adapter declares it may; a detached turn takes no file polyctl would remove after it (PROMPT-CHANNEL).
-    # A batch program on Windows takes it there whatever its size, and one whose adapter declares no
-    # standard input is not started: prompt_input decides once argv[0] is resolved (WINDOWS-CMD-CHANNEL).
-    # A grant the resume carries of its own admits what a command rewriter makes of each command it
-    # names, as the one options.unattended appends does (GRANTS-RTK). The nudge is composed from the
-    # adapter the package ships, never from the user's or the project's layer, which an agent can
-    # write (TURN-ARGV).
-    shipped = A.turn_adapter(impl.get("adapter"))
-    if shipped is None:
-        from . import features as F
-        refused = A.turn_refusal("implementer", impl.get("adapter"), [])
-        print(f"idle {int(age)}s · {', '.join(reasons)} · {refused}; not nudging")
-        if F.enabled(cfg, "nudge"):
-            tell_turn_refused(root, "implementer", refused)
-        return 0
-    plan, refused = A.prompt_plan(A.admit_rewrites((shipped.get("resume") or {}).get("argv") or [])[0], prompt,
-                                  impl.get("adapter"), detached=True)
-    if refused:
-        print(f"the nudge's prompt cannot be handed over: {refused}; not nudging")
+    turn, stopped = implementer_turn(root, cfg, prompt)
+    if stopped:
+        code, why = stopped
+        if code == "adapter":
+            from . import features as F
+            print(f"idle {int(age)}s · {', '.join(reasons)} · {why}; not nudging")
+            if F.enabled(cfg, "nudge"):
+                tell_turn_refused(root, "implementer", why)
+            return 0
+        if code == "prompt":
+            print(f"the nudge's prompt cannot be handed over: {why}; not nudging")
+            return 1
+        if code == "session":
+            print(f"idle {int(age)}s · {', '.join(reasons)} · {why}; not nudging")
+            return 0
+        if code == "binary":
+            notify(f"{project}: watchdog", f"{why[0]} not on PATH; cannot nudge", root)
+            print(f"{why[0]} not found on PATH ({why[1]})")
+            return 1
+        if code == "bypass":
+            notify(f"{project}: nudge refused", why, root, key="nudge-bypass-refused", window=12 * 3600,
+                   audience="human", what=why)
+            print(f"idle {int(age)}s · {', '.join(reasons)} · {why}; not nudging")
+            return 0
+        print(why)
         return 1
-    # Only a session that is the implementer's is resumed: pinned, recorded, or found where no other
-    # role's sessions are kept beside it. One read beside a role that is not settled is not (SESSION-IDENTITY).
-    sess, withheld = A.session_to_resume(cfg, "implementer")
-    if not sess:
-        print(f"idle {int(age)}s · {', '.join(reasons)} · {withheld}; not nudging")
-        return 0
-    argv = [x.replace("{session}", sess).replace("{prompt}", prompt)
-            for x in plan["argv"]]
-    if not argv:
-        print("adapter has no resume command")
-        return 1
-
-    # Resolve the CLI and hand the child a usable PATH — see child_path(). Never a program the current
-    # directory holds, which Windows looks in before PATH (WINDOWS-NO-CWD-EXEC), nor one inside the tree (ROUTE-ARGV).
-    search = child_path()
-    resolved = A.program_path(argv[0], path=A.outside_repository(search, root))
-    if not resolved:
-        notify(f"{project}: watchdog", f"{argv[0]} not on PATH; cannot nudge", root)
-        print(f"{argv[0]} not found on PATH ({search})")
-        return 1
-    named, argv[0] = argv[0], resolved
-    # What a turn nobody attends starts with: the grant its adapter declares for one, or its
-    # trust_all, and only when the resume carries no allowlist of its own - appending
-    # --dangerously-skip-permissions on top of --allowedTools would silently override the
-    # narrower grant. A flag that turns off the harness's own sandbox waits for a person, and the
-    # permission mode is the one the adapter pins, whatever a person's settings default to (GRANTS-PINNED).
-    added, added_why = A.unattended_flags(shipped, argv)
-    bypass = A.bypass_refusal(shipped, added, cfg)
-    if bypass:
-        notify(f"{project}: nudge refused", bypass, root, key="nudge-bypass-refused", window=12 * 3600,
-               audience="human", what=bypass)
-        print(f"idle {int(age)}s · {', '.join(reasons)} · {bypass}; not nudging")
-        return 0
-    argv += added
-    argv, pinned = A.pinned_argv(argv, "implementer")
-    if pinned:
-        added = added + pinned
-        added_why = "; ".join(filter(None, [added_why, "the implementer's command names no permission mode, "
-                                                       "so polyctl appends the one its adapter pins"]))
-    # The project chooses the implementer's model and effort in its config; the
-    # adapter says how to spell them. Nothing is appended for an adapter that
-    # has no such option, or declares it null: one with no flag for it (TURN-ARGV).
-    opts = shipped.get("options") or {}
-    for key in ("model", "effort"):
-        val = impl.get(key)
-        if val and isinstance(opts.get(key), list) and not any(str(a).startswith(f"--{key}") for a in argv):
-            if key == "effort" and opts.get("effort_values") and val not in opts["effort_values"]:
-                print(f"effort {val!r} not in {opts['effort_values']}; ignored")
-                continue
-            argv += [x.replace("{" + key + "}", str(val)) for x in opts[key]]
+    argv = turn["argv"]
 
     from . import features as F
     if not F.enabled(cfg, "nudge"):
@@ -4178,9 +4380,7 @@ def _cycle_impl(args, root):
         return 0
     # The command as it starts runs the shipped adapter's harness, with no value that reads as a flag
     # and no grant beyond its own, before anything is spent on it (TURN-ARGV).
-    refused = A.turn_refusal("implementer", impl.get("adapter"), [named] + argv[1:], root=root, resolved=resolved,
-                             search=search, values={"session": sess, "model": impl.get("model"),
-                                                    "effort": impl.get("effort")}, prompt=prompt)
+    refused = implementer_turn_refusal(root, cfg, turn)
     if refused:
         print(f"idle {int(age)}s · {', '.join(reasons)} · {refused}; not nudging")
         tell_turn_refused(root, "implementer", refused)
@@ -4201,72 +4401,17 @@ def _cycle_impl(args, root):
         print("DRY RUN:", " ".join(argv[:4]), "…")
         return 0
 
-    # Never discard the child's output. A nudge that dies on an expired login or
-    # an exhausted plan looks exactly like an agent that ignored us, and the
-    # difference is the only thing worth knowing at that moment.
-    key = A.project_key(root)
-    log_path = os.path.join(STATE_DIR, A.project_file_name("nudge-log", key))
-    os.makedirs(STATE_DIR, exist_ok=True)
-    env = dict(os.environ, PATH=search, POLYCTL_ROLE="implementer")
-    if not record_turn_flags(root, "implementer", added, added_why):
-        return 0
-    held = A.hold_state(root)
-    if held:
-        print(f"held by {held.get('by')} since this cycle began; not nudging")
-        return 0
-    given, refused = A.prompt_input(plan, root, argv)
-    if refused:
-        print(f"the nudge's prompt cannot be handed over: {refused}; not nudging")
-        return 1
-    # A child can finish its useful work inside the startup wait (TRIAGE-2-MEDIUM).
-    nudged_fp = A.work_fingerprint(root)
-    nudged_inputs = A.nudge_inputs(root, cfg)
-    with open(log_path, "a", encoding=UTF8) as log:
-        log.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} nudge"
-                  f"{' (added: ' + ' '.join(added) + ')' if added else ''} ===\n")
-        log.flush()
-        try:
-            proc = subprocess.Popen(given["argv"], cwd=root, env=env,
-                                    stdin=subprocess.DEVNULL if given["stdin"] is None else given["stdin"],
-                                    stdout=log, stderr=subprocess.STDOUT,
-                                    start_new_session=True)
-        finally:
-            A.release_prompt(given)
-    # The turn is on record before its first seconds are waited out: a cycle cut off in them left a turn
-    # running in a session of its own that no state named, and the next cycle cut the log it still wrote
-    # (JOURNAL-3-3).
-    try:
-        child_start = A._process_start(proc.pid, refresh=True)
-    except Exception:
-        child_start = None
-    st.update(child_pid=proc.pid, child_start=child_start, last_nudge=time.time())
-    save_state(root, st)
-
-    # Give it a moment to fail. A healthy turn runs for minutes; anything that
-    # exits within seconds died rather than started.
-    early = None
-    for _ in range(12):
-        time.sleep(1)
-        if proc.poll() is not None:
-            early = proc.returncode
-            break
-
-    st.update(attempts=st.get("attempts", 0) + 1, last_nudge=time.time(),
-              last_size=size, child_pid=proc.pid, child_start=child_start,
-              last_fingerprint=nudged_fp,
-              nudge_size=size, nudge_fingerprint=nudged_fp,
-              nudge_inputs=nudged_inputs)
-    # Told once its first seconds are over, with the exit of a turn that did not outlive them (EVENTS-LOG).
-    A.emit_event(root, "nudge", {"pid": proc.pid, "attempt": st["attempts"], "exit": early})
+    started, stopped = start_implementer_turn(root, cfg, st, turn, size)
+    if stopped:
+        code, why = stopped
+        if code == "held":
+            print(f"held by {why} since this cycle began; not nudging")
+        elif code == "prompt":
+            print(f"the nudge's prompt cannot be handed over: {why}; not nudging")
+        return 1 if code == "prompt" else 0
+    early, log_path = started["exit"], started["log"]
     if early not in (None, 0):
-        tail = ""
-        try:
-            with open(log_path, encoding=UTF8) as fh:
-                tail = A.redact(" ".join(fh.read().strip().split("\n")[-3:])[-300:])
-        except OSError:
-            pass
-        st.pop("child_pid", None)                 # it is gone; do not guard on a dead pid
-        st["last_error"] = {"at": time.time(), "code": early, "tail": tail}
+        tail = turn_failed(st, log_path, early)
         # A nudge that died on the usage limit parks its slice now, and the park is what a person
         # is told: a park tried again at its retry would otherwise ring "nudge failed" each time (QUOTA-PARK).
         try:
