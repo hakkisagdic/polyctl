@@ -459,8 +459,10 @@ reviews, the commit hook asks what it always asks, and nothing is pushed.
 The implementer's session is resumed. Where it has none yet, or its adapter declares no store polyctl reads, the
 turn starts one under the grant its later turns have; a session polyctl cannot tell for the implementer's is refused, as
 a nudge is. An open question, a nudge backoff and the `nudge` switch stop the watchdog's own nudges and not a run.
-The job reaches the harness on standard input where its adapter declares it, so it stands in no process list; an
-adapter that declares none (kiro) takes it in an argument.
+The job reaches the harness on standard input where its adapter declares it, so the harness shows it in no process
+list; an adapter that declares none (kiro) takes it in an argument, and so does one whose command would lose the flag
+that `polyctl hold` knows a turn by (gemini, qwen, copilot). `polyctl run` waits in the list with its own arguments:
+give the job as `-` to keep it out of there too.
 The command is the architect's or a person's: a turn polyctl started for the implementer or a reviewer is refused.
 Ctrl+C stops the waiting and not the turn, which `polyctl hold` stops.
 

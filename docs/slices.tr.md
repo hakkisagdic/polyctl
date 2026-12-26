@@ -130,5 +130,7 @@ aynen sürer, push yoktur.
 
 `--json` standart çıktıya tek bir JSON belgesi yazar. `--model` ve `--effort` yalnız o tur içindir. Ctrl+C beklemeyi
 bitirir, turu durdurmaz; turu `polyctl hold` durdurur. İş metni, adaptörü destekliyorsa ajana standart girdiden
-gider ve süreç listesinde görünmez; desteklemeyende (kiro) argüman olarak verilir. Ayrıntılar
+gider, ajanın süreci onu listede göstermez; desteklemeyende (kiro) ve `polyctl hold`'un turu tanıdığı bayrağı
+yitirecek olanda (gemini, qwen, copilot) argüman olarak verilir. `polyctl run`'ın kendi argümanı listede durur; işi
+oradan da uzak tutmak için `-` ile verin. Ayrıntılar
 [İngilizce kılavuzdadır](slices.md#one-job-from-another-program).

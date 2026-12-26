@@ -475,3 +475,47 @@ def test_a_turn_a_cycle_ended_leaves_the_turn_started_after_it_on_record(world, 
     code, row = _run(world.cfg, capsys, prompt=JOB, slice="S1", acceptance=BOUND)
     assert code == 1 and row["turn"]["exit"] == -9
     assert W.load_state(world.root)["child_pid"] == 5151
+
+
+def test_the_turn_is_for_the_slice_it_is_told_of_whatever_runs_after_the_rotation(world, monkeypatch, capsys):
+    world.board("running", "- [S1] a slice · acceptance: x")
+
+    def rotate(cfg, argv, role):
+        path = os.path.join(world.root, ".polyctl", "board.md")
+        text = _board(world.root).replace("- [S1] a slice", "- [S2] another slice")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return {"ok": True}
+    monkeypatch.setattr(A, "rotate_if_exhausted", rotate)
+    code, row = _run(world.cfg, capsys, prompt=JOB)
+    assert code == 2 and row["slice"] == "S1" and "S1 is not on the board" in row["reason"]
+    assert _turns(world) == []
+
+
+def test_a_slice_done_during_the_rotation_is_already_done(world, monkeypatch, capsys):
+    world.board("queued", "- [S1] a slice · acceptance: x")
+
+    def rotate(cfg, argv, role):
+        path = os.path.join(world.root, ".polyctl", "board.md")
+        text = _board(world.root).replace("- [S1] a slice · acceptance: x\n", "")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("## done\n", "## done\n- [S1] a slice · acceptance: x\n", 1))
+        return {"ok": True}
+    monkeypatch.setattr(A, "rotate_if_exhausted", rotate)
+    code, row = _run(world.cfg, capsys, prompt=JOB, slice="S1")
+    assert (code, row["outcome"], row["turn"]) == (0, "already-done", None) and _turns(world) == []
+
+
+@pytest.mark.parametrize("write", [1, 2])
+def test_a_turn_whose_record_cannot_be_written_is_still_named(world, monkeypatch, capsys, write):
+    """The disk is full once the turn runs: the caller learns that one does, and which."""
+    world.turn, saved = _Working, []
+
+    def full(root, st):
+        saved.append(1)
+        if len(saved) == write:
+            raise OSError(28, "No space left on device")
+    monkeypatch.setattr(W, "save_state", full)
+    code, row = _run(world.cfg, capsys, prompt=JOB, slice="S1", acceptance=BOUND, wait=0.0)
+    assert (code, row["outcome"], row["turn"]["pid"]) == (1, "failed", 4242)
+    assert "No space left" in row["reason"] and len(_turns(world)) == 1

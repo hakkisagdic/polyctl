@@ -128,18 +128,18 @@ def _run_text(args):
     return text.strip()
 
 
-def _run_slice(cfg, args, job, board):
+def _run_slice(cfg, args, job, board, named=None):
     """(id, state, item) of the slice this run is for; state None for one the board is to admit.
 
     With --acceptance and no --slice the id is made from the job and its boundary, so the same job handed over twice
-    is one slice and not two.
+    is one slice and not two. `named` stands in for --slice.
     """
     import hashlib
     import re
     acceptance = " ".join((args.acceptance or "").split())
     if args.acceptance is not None and not acceptance:
         raise _RunStopped(RUN_REFUSED, "--acceptance is empty: say what the work must meet")
-    iid = (args.slice or "").strip()
+    iid = (named or args.slice or "").strip()
     if not iid and acceptance:
         if not job:
             raise _RunStopped(RUN_REFUSED, "a new job needs its words: polyctl run --acceptance \"…\" \"<job>\"")
@@ -189,14 +189,21 @@ def _run_ready(cfg, iid, state, item, board, W):
         raise _RunStopped(RUN_LATER, f"{', '.join(other)} is running, and the implementer works on one slice at a time")
 
 
+def _run_done(iid, state, result):
+    """Whether the slice is done, and then the answer that says so."""
+    if state != "done":
+        return False
+    result.update(outcome="already-done", reason=f"{iid} is done; nothing started")
+    return True
+
+
 def _run_start(cfg, args, job, result, W):
     """Under the cycle's lock: every check, then the board, then the turn. (started, HEAD before it), or (None, None)."""
     root = cfg["root"]
     board = A.board(root)
     iid, state, item = _run_slice(cfg, args, job, board)
     result["slice"] = iid
-    if state == "done":
-        result.update(outcome="already-done", reason=f"{iid} is done; nothing started")
+    if _run_done(iid, state, result):
         return None, None
     _run_ready(cfg, iid, state, item, board, W)
     adapter, st = A.implementer_adapter(cfg), W.load_state(root)
@@ -232,17 +239,26 @@ def _run_start(cfg, args, job, result, W):
     if unseen:
         raise _RunStopped(RUN_REFUSED, unseen)
     board = A.board(root)
-    iid, state, item = _run_slice(cfg, args, job, board)
+    iid, state, item = _run_slice(cfg, args, job, board, named=iid)       # the one the turn is told of, whatever runs by now
+    if _run_done(iid, state, result):
+        return None, None
     _run_ready(cfg, iid, state, item, board, W)
     _run_admit(cfg, args, job, iid, state)
     before = _run_head(root)
     known = A.role_session_ids(cfg, "implementer") if turn["first"] else None
     size = _run_size(cfg)
     result["turn"] = shown                                    # from here an interrupt leaves a turn running
+    st.pop("child_pid", None)                                 # none of it is alive, and the turn puts its own there
     try:
         started, stopped = W.start_implementer_turn(root, cfg, st, turn, size, kind="run",
                                                     data={"slice": iid, "model": args.model, "effort": args.effort})
+        if not stopped:
+            W.save_state(root, st)
     except OSError as exc:
+        if st.get("child_pid"):                               # it started, and what failed is its record
+            shown.update(pid=st["child_pid"])
+            raise _RunStopped(RUN_FAILED, f"the turn started (pid {st['child_pid']}) and could not be put on the watchdog's "
+                                          f"record ({type(exc).__name__}: {exc}); `polyctl hold` stops it") from None
         result["turn"] = None
         raise _RunStopped(RUN_FAILED, f"the turn could not be started ({type(exc).__name__}: {exc}); {iid} stays running "
                                       "on the board") from None
@@ -251,7 +267,6 @@ def _run_start(cfg, args, job, result, W):
         code, why = stopped
         raise _RunStopped(RUN_LATER if code == "held" else RUN_REFUSED,
                           (f"held by {why} meanwhile" if code == "held" else why) + f"; {iid} stays running on the board")
-    W.save_state(root, st)
     started["known"] = known
     result["turn"].update(pid=started["proc"].pid, log=started["log"], exit=started["exit"], seconds=0)
     return started, before

@@ -2948,7 +2948,9 @@ def prompt_plan(template, prompt, adapter_id=None, detached=False, env=None, off
     Windows is handed the prompt whatever its size, as `_batch_stdin` reads it from the same adapter: the
     program is known only once the command is resolved, so `prompt_input` decides (WINDOWS-CMD-CHANNEL).
     With `off_argv` a prompt that fits goes on standard input too where the adapter declares it, and stays in its
-    argument where it does not: everyone on the machine can read a command line while its process runs.
+    argument where it does not: everyone on the machine can read a command line while its process runs. It also
+    stays where the move would take away the argument that shows a turn started without a person (`gemini
+    --prompt`): `polyctl hold` knows the turn by it, and a turn that cannot be stopped is the worse of the two.
     """
     template = list(template or [])
     text = str(prompt)
@@ -2962,7 +2964,7 @@ def prompt_plan(template, prompt, adapter_id=None, detached=False, env=None, off
     block = block if isinstance(block, dict) else {}
     if overflow is None:
         moved = _declared_plan(plan, block, "stdin") if off_argv else None
-        return moved or plan, None
+        return (moved if moved and _headless_argv(moved["argv"]) else plan), None
     size = f"the prompt is {len(text.encode(UTF8, 'replace'))} bytes, and {overflow}"
     if not isinstance(adapter, dict):
         return None, (f"{size}; " + (f"{ident} is no adapter polyctl ships" if ident else "no adapter polyctl ships runs this "
