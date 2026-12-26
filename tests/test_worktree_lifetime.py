@@ -626,6 +626,77 @@ def test_a_log_of_head_git_cannot_read_keeps_the_worktree(project, tmp_path, mon
     assert A._left_detached(root, str(merged)) == [left]
 
 
+@pytest.mark.parametrize("lost", ["deleted", "closed"])
+def test_a_log_of_head_that_is_gone_keeps_the_worktree(project, tmp_path, lost):
+    """Git answers with the branch's log then and says nothing: the commit went with the worktree (FAB-5768)."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(merged, "checkout", "-q", "--detach")
+    left = _commit(merged, "left")
+    _git(merged, "checkout", "-q", "merged")
+    [facts] = [fact for fact in A.worktree_facts(root, project) if fact["branch"] == "merged"]
+    log = merged / _git(merged, "rev-parse", "--git-path", "logs/HEAD")
+    if lost == "deleted":
+        log.unlink()
+    else:
+        log.chmod(0)
+        if os.access(log, os.R_OK):
+            pytest.skip("this user reads a file closed to it")
+
+    with pytest.raises(RuntimeError, match="log of HEAD is lost"):
+        A.prune_worktree(root, facts, apply=True)
+    assert merged.exists() and _git(merged, "cat-file", "-t", left) == "commit"
+
+    _git(root, "config", "core.logAllRefUpdates", "false")      # the person keeps no such log at all
+    assert A._left_detached(root, str(merged)) == []
+
+
+def test_a_log_of_head_git_has_expired_lets_a_landed_worktree_go(project, tmp_path):
+    """`git gc` empties the log of a worktree that rested past gc.reflogExpire: nothing was lost there."""
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(merged, "reflog", "expire", "--expire=now", "--all")
+    assert (merged / _git(merged, "rev-parse", "--git-path", "logs/HEAD")).stat().st_size == 0
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 0
+    assert not merged.exists()
+
+
+def test_a_worktree_that_stays_does_not_keep_the_next_one(project, tmp_path, capsys):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    (merged / "semantic-review").mkdir()
+    (merged / "semantic-review" / "note.json").write_text("{}")
+    _git(root, "worktree", "add", "-q", "-b", "later", str(tmp_path / "z-later"))
+    (merged / _git(merged, "rev-parse", "--git-path", "logs/HEAD")).unlink()
+
+    assert cli.cmd_worktrees(project, SimpleNamespace(action="prune", yes=True)) == 1
+    out = capsys.readouterr().out
+    assert "stopped" in out and "log of HEAD is lost" in out
+    assert merged.exists() and not (tmp_path / "z-later").exists(), out
+    assert not _archive_hits(root, "worktree-merged*"), "a worktree that stays was copied all the same"
+
+
+def test_a_worktree_without_a_commit_has_no_log_to_ask(project, tmp_path):
+    """An orphan branch before its first commit: git names no HEAD to read a log of, and there is none."""
+    unborn = tmp_path / "unborn"
+    subprocess.run(["git", "init", "-q", str(unborn)], check=True)
+
+    assert A._left_detached(str(unborn), str(unborn)) == []
+
+
+def test_a_commit_git_has_deleted_since_is_passed_over(project, tmp_path):
+    root = project["root"]
+    merged = _merged(root, tmp_path)
+    _git(merged, "checkout", "-q", "--detach")
+    gone = _commit(merged, "gone")
+    _git(merged, "checkout", "-q", "merged")
+    common = Path(_git(merged, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    (common / "objects" / gone[:2] / gone[2:]).unlink()
+
+    assert A._left_detached(root, str(merged)) == []
+
+
 def test_marks_git_cannot_list_keep_the_worktree(project, tmp_path, monkeypatch):
     root = project["root"]
     merged = _merged(root, tmp_path)

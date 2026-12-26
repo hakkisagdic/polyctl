@@ -371,7 +371,7 @@ def _to(refs, remote="refs/heads/topic"):
     return f"{local} {tip} {remote} {base}\n"
 
 
-def _touched(root, refs, **env):
+def _touched(root, refs, critical=1, **env):
     """(the test files selected, the lines on what they leave out, the reasons for the whole suite)."""
     lines = subprocess.run([sys.executable, str(HOOKS / "changed_tests.py"), "--touched"], input=refs, cwd=str(root),
                            capture_output=True, text=True, check=True, env=dict(os.environ, **env)).stdout.splitlines()
@@ -380,20 +380,20 @@ def _touched(root, refs, **env):
         assert len(reasons) == len(lines), "a selection was printed beside the reasons it does not hold"
         return [], [], reasons
     chosen = [line for line in lines if line.startswith("tests/")]
-    assert lines[0].startswith(f"touched: {len(chosen)} of ") and lines[0].endswith(" test files, 1 of them critical")
+    assert lines[0].startswith(f"touched: {len(chosen)} of ") and lines[0].endswith(f" test files, {critical} of them critical")
     left = [line[len("touched: "):] for line in lines[1:] if not line.startswith("tests/")]
     assert len(lines) == 1 + len(left) + len(chosen)
     return [os.path.basename(path)[len("test_"):-len(".py")] for path in chosen], left, []
 
 
 def test_touched_runs_the_tests_that_name_what_changed_and_not_all_that_reach_it(repo):
-    """The three changes `affected` answers with the whole suite in this repository: a hook, a data file, src."""
+    """Changes `affected` answers with the whole suite in this repository: a data file, a workflow, src."""
     _commit(repo, {"tests/test_other_0.py": "value()\n", "tests/test_other_1.py": "NAME = 'one.json'\n",
-                   "tests/test_other_2.py": "HOOK = '.githooks/pre-push'\n"})
+                   "tests/test_other_2.py": "FLOW = 'workflows/tests.yml'\n"})
     lib = FILES["src/polyctl/lib.py"].replace("return deep.VALUE", "return deep.VALUE + 1")
 
     for path, text, chosen in [("src/polyctl/lib.py", lib, "other_0"), ("src/polyctl/adapters/one.json", "[]\n", "other_1"),
-                               (".githooks/pre-push", "#!/bin/sh\n", "other_2"),
+                               (".github/workflows/tests.yml", "on: push\n", "other_2"),
                                ("tests/test_other_3.py", "# more\n", "other_3"),
                                ("docs/guide.md", "more\n", "docs_guide")]:
         assert _touched(repo, _to(_commit(repo, {path: text}))) == (["critical", chosen], [], []), path
@@ -402,11 +402,34 @@ def test_touched_runs_the_tests_that_name_what_changed_and_not_all_that_reach_it
 @pytest.mark.parametrize("change,named", [
     ({"src/polyctl/orphan.py": "VALUE = 2\n"}, "src/polyctl/orphan.py"),
     ({"src/polyctl/orphan.py": None}, "src/polyctl/orphan.py"),
-    ({"tests/conftest.py": "# more\n", "pyproject.toml": "# more\n"}, "pyproject.toml, tests/conftest.py"),
+    ({"action.yml": "# more\n", "setup.cfg": "# more\n"}, "action.yml, setup.cfg"),
 ])
 def test_touched_says_which_change_no_test_that_runs_names(repo, change, named):
     assert _touched(repo, _to(_commit(repo, change))) == (
         ["critical"], [f"no test that runs names what changed in {named}"], [])
+
+
+@pytest.mark.parametrize("path", ["tests/conftest.py", "pyproject.toml", "uv.lock", "scripts/gate.sh", ".githooks/pre-push"])
+def test_touched_is_the_whole_suite_when_every_test_may_move(repo, path):
+    refs = _commit(repo, {path: "# more\n"})
+
+    assert _touched(repo, _to(refs))[2] == [f"{path} changed, and every test may move with it"]
+
+
+def test_touched_says_that_a_critical_test_was_deleted(repo):
+    _commit(repo, {"tests/test_second.py": "# gate: kritik\n", "tests/test_plain.py": "# nothing\n"})
+    chosen, left, reasons = _touched(repo, _to(_commit(repo, {"tests/test_second.py": None, "tests/test_plain.py": None})))
+
+    assert (chosen, reasons) == (["critical"], [])
+    assert left == ["a critical test file is deleted, and nothing runs in its place: tests/test_second.py"]
+
+
+def test_touched_does_not_call_a_renamed_critical_test_deleted(repo):
+    text = "# gate: kritik\n" + "".join(f"# line {n}\n" for n in range(20))
+    _commit(repo, {"tests/test_second.py": text})
+    chosen, left, _ = _touched(repo, _to(_commit(repo, {"tests/test_second.py": None, "tests/test_renamed.py": text})), critical=2)
+
+    assert "renamed" in chosen and not any("deleted" in line for line in left)
 
 
 def test_touched_takes_the_rarest_names_first_and_says_which_it_left_out(repo):
