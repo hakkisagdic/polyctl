@@ -1,16 +1,16 @@
 # Writes the commit status `inis-okuma`: hold label, risk, and the record that someone other than the writer read a
 # risky change. The copy on the default branch runs, so a pull request cannot change its own check, and the pull
 # request's code is never run. The rules: .github/landing/README.md
+# Not on pull_request_target: GitHub refuses that event in a public repository unless its Actions policy is loosened,
+# and then every run of this workflow ended as a startup failure. The reading's own status starts it instead.
 name: inis-okuma
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
   status:
   workflow_dispatch:
     inputs:
       pr:
-        description: Pull request number, for example after a reading tag was set
+        description: Pull request number, after a reading tag was set or a label changed
         required: true
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
     if: ${{ github.event_name != 'status' || startsWith(github.event.context, 'okuma/') }}
     # Runs for one commit wait for each other, so an older answer never overwrites a newer one.
     concurrency:
-      group: inis-okuma-${{ github.event.pull_request.head.sha || github.event.sha || github.run_id }}
+      group: inis-okuma-${{ github.event.sha || github.event.inputs.pr }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,10 +37,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INIS_OKUMA: ${{ vars.INIS_OKUMA }}
       # No answer could be written: say so, rather than leave the pull request waiting in silence.
-      - if: ${{ failure() && github.event.pull_request }}
+      - if: ${{ failure() && github.event.sha }}
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          SHA: ${{ github.event.sha }}
         run: >-
           gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=failure -f context=inis-okuma
           -f description="the check could not run; start this run again"

@@ -1,6 +1,6 @@
 """Decide whether a pull request may land, and write the answer as the commit status `inis-okuma`.
 
-The copy on the default branch runs (pull_request_target, status, workflow_dispatch). A pull request's own code is
+The copy on the default branch runs (status, workflow_dispatch). A pull request's own code is
 never run: only its diff is read. The order is: hold label, risk (label, author, size, paths, content), and for a
 risky change the record that someone other than its writer read it. README.md beside this file has the rules.
 
@@ -233,10 +233,8 @@ def main():
     if name == "status":
         # The reading may stand on an older commit that a clean merge carries over, so every open pull request with it is looked at.
         numbers = [pull["number"] for pull in pages("commits/%s/pulls" % event["sha"]) if pull["state"] == "open"]
-    elif name == "workflow_dispatch":
-        numbers = [int(event["inputs"]["pr"])]
     else:
-        numbers = [event["pull_request"]["number"]]
+        numbers = [int(event["inputs"]["pr"])]
     branch = config["default_branch"]
     base = "origin/" + branch
     git("fetch", "-q", "--no-tags", "origin", "+refs/heads/%s:refs/remotes/%s" % (branch, base))

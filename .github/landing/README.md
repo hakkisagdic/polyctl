@@ -46,12 +46,24 @@ A pass written by an app's account (`…[bot]`) does not count, because such an 
 **Known gap:** anyone who can write to this repository can put a workflow on another branch that writes `inis-okuma` itself.
 Closing it needs an app of its own that writes the status, and a ruleset that counts only that app's.
 
+## When the check runs
+
+It runs when a reader writes the status `okuma/<reader>`, and when somebody starts the workflow with the number of the
+pull request. A new commit or a label starts nothing by itself: GitHub refuses `pull_request_target`, the event for
+that, in public repositories. So a pull request that nobody read has no `inis-okuma` status at all, which a required
+check treats as "waits"; for a change that needs no reader, start the workflow once:
+
+```bash
+gh workflow run inis-okuma.yml -f pr=<number>
+```
+
 ## Holding a change
 
 The label `inis-beklet` keeps a pull request out until it is taken off. It also holds any other
-pull request opened from the same commit.
+pull request opened from the same commit. The label counts from the next run on: start the workflow after setting it or
+taking it off.
 
 ## Changing these rules
 
 This folder and the workflows are themselves risky paths. The tests: `python3 -B .github/landing/test_reading.py`.
-A pull request from a fork gets a status too; its code is never run by the `inis-okuma` workflow.
+The code of a pull request, from a fork too, is never run by the `inis-okuma` workflow.
